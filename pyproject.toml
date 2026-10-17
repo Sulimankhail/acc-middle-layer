@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acc-middle-layer"
+version = "0.1.0"
+description = "Accelerator middle layer on the digital-twin patterns: command / measurement execution, liaison manager, translation service, command rewriter"
+license = { text = "GPL-3.0" }
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pydantic>=2",
+    "dt4acc-lib>=0.4",       # Command, identifiers, LiaisonManager, translation, CommandRewriter
+]
+
+[project.optional-dependencies]
+model = ["accelerator-toolbox>=0.8"]   # apps that need a lattice model (LOCO, ORM model)
+sim = ["accelerator-toolbox>=0.8"]     # control.sim: in-process twin
+tango = ["pytango"]
+epics = ["aioca", "p4p"]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
