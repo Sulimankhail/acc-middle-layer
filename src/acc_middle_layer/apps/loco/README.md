@@ -11,7 +11,14 @@ orbit response.
 |---|---|---|---|
 | 1. measure | `measure.py` | control system, facility setup | `OrbitResponse` (+ `Dispersion`), `LocoMeasurement`; the `MeasurementRun`s behind them |
 | 2. model | `model.py` | facility lattice, Liaison Manager, Translation Service | `OrmModel` (linear response), `SupplyModel` (parameter groups) |
-| 3. fit | `fit.py`, `by_supply.py` | `OrbitResponse`, model | `LocoResult` |
+| 2b. groups | `groups.py` | Liaison Manager, yellow pages | parameter groups: by supply (QuadFit 1), by magnet (QuadFit 5), skew supplies (SkewFit, absolute) |
+| 3. fit | `fit.py`, `run.py` | `OrbitResponse`, groups, model | `LocoResult` (with design / fitted / injected optics at the BPMs) |
+| 4. correct | `correct.py` | `LocoResult`, control system | `Correction` (every group before / after) |
+| plots | `plots.py` | `LocoCampaign`, `LocoResult` | β-beat per state, fitted vs injected, χ² |
+
+Fitting never changes the machine; applying a fit is the separate stage 4.
+`examples/loco_correction.py` runs nominal → errors → corrected and writes a
+`LocoCampaign`; `examples/plot_loco_campaign.py` plots it.
 
 Stage 1 is built from the smaller apps `apps/steerer_response` and
 `apps/rf_response` (each the generic `apps/response` actuator response);
@@ -24,11 +31,11 @@ stages 2 and 3 run offline, without a control system, from the saved models.
   right after steerer j (at a = j + 1), z_a = (1 − M_a)⁻¹ e with M_a the
   one-turn matrix at a, then T(a → i) z_a at BPM i (path-length / dispersion
   term included through the 6D matrices).
-* **Parameter groups by supply** (`SupplyModel`, MML's QuadFit 1): the
-  facility's lattice as an in-process twin (`control.sim`), supplies settled
-  at their nominal currents, group currents applied through the Liaison
-  Manager and Translation Service -- every slice and component a supply
-  drives, with the facility's excitation curves. This is what the dt4acc
+* **Parameter groups** (`GroupModel`; any (device, property) of the
+  Liaison Manager): the facility's lattice as an in-process twin
+  (`control.sim`), supplies settled at their nominal currents, groups
+  applied through the Liaison Manager and Translation Service -- every slice
+  and component a supply drives, with the facility's excitation curves. This is what the dt4acc
   twin does, so the model reproduces a twin measurement to the
   linearisation floor (MAX IV R1: 8e-6).
 * **Steerers**: a thin `Corrector` (MAX IV) or a kick on a host magnet
@@ -57,7 +64,12 @@ unweighted χ², which stalls by-supply fits (see dt4acc_agent
 | MAX IV R1 | in-process sim | 4 + 4 | 7 | 8.2e-6 | 3.7e-7 (injected 1.5e-3) |
 | MAX IV R1 | dt4acc twin, Tango (prototype) | 36 + 36 | 7 | 8.4e-6 | 2.9e-7 (injected 1.5e-3) |
 | BESSY II | in-process sim | 48 + 64 | 54 | 7.1e-5 | 6.3e-5 (injected 1.7e-3) |
-| BESSY II | dt4acc twin, EPICS | 2 + 2 | 54 | 5.2e-5 (= sim, to all digits) | underdetermined |
+| BESSY II | dt4acc twin, EPICS (z3) | 48 + 64 | 54 | 7.1e-5 (= sim, to all digits) | 6.3e-5 (= sim) |
+
+Correction loop, BESSY II sim (`results/bessyii/correction_sim`, plots in
+`plots/`): β-beat from the injected supply errors 6.6 % (x) / 2.6 % (y)
+rms; after one correction the remaining error is the fit's (6e-5), β-beat
+< 0.01 %.
 
 The BESSY II floor (5e-5) is the focusing inside the host sextupoles, which
 the thin-kick model leaves out.
@@ -68,6 +80,7 @@ the thin-kick model leaves out.
 
 ## To do
 
-dispersion column in the fit (weighted, one χ²), per-magnet groups, skew /
-coupling, constraints for degenerate groups, error bars σ²(JᵀJ)⁻¹,
-kick inside thick host magnets (exact transfer through the element).
+BESSY II insertion devices / wavelength shifters as groups, dispersion
+column in the fit (weighted, one χ²), BPM coupling, constraints for
+degenerate groups, error bars σ²(JᵀJ)⁻¹, kick inside thick host magnets
+(exact transfer through the element).

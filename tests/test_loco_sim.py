@@ -18,7 +18,7 @@ def test_loco_by_supply_recovers_injected_errors(tmp_path):
     from dt4acc.core.bl import handle_lattice
     from dt4acc_lib.model.utils.command import BehaviourOnError, Command, ReadCommand
 
-    from acc_middle_layer.apps.loco import by_supply
+    from acc_middle_layer.apps.loco import groups, run
     from acc_middle_layer.apps.loco.measure import measure
     from acc_middle_layer.control.sim import SimControlSystem
     from acc_middle_layer.core.models import LocoMeasurement, OrbitResponse
@@ -47,7 +47,10 @@ def test_loco_by_supply_recovers_injected_errors(tmp_path):
     resp = OrbitResponse.load(m.orbit_response)
     assert np.shape(resp.matrix) == (2 * len(setup.bpms), 4)
 
-    result = by_supply.fit(resp, setup, ring, lm, ts, truth=err, n_iter=4, log=lambda *_: None)
+    yp = maxiv_r1.managers()[0]
+    specs = groups.by_supply(setup, yp, lm)
+    assert [g["device"] for g in specs] == setup.quadrupole_supplies
+    result = run.fit(resp, setup, ring, lm, ts, groups=specs, truth=err, n_iter=4, log=lambda *_: None)
     assert result.model_check["model_at_truth_vs_measured"] < 1e-4
     assert np.abs(result.fit_minus_truth()).max() < 1e-5
     assert result.chi2[-1] < 1e-3 * result.chi2[0]

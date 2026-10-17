@@ -20,6 +20,7 @@ sim = ["accelerator-toolbox>=0.8"]     # control.sim: in-process twin
 tango = ["pytango"]
 epics = ["aioca", "p4p"]
 test = ["pytest"]
+plot = ["matplotlib"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

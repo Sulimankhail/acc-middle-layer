@@ -67,5 +67,6 @@ def setup(control_system: str = "tango", lattice_file: Optional[str] = None,
         orbit_device=RING_SIMULATOR, orbit_properties={"x": "orbit_x", "y": "orbit_y"},
         bpms=bpms, bpm_elements=[_uuid(db[b]) for b in bpms],
         steerers=steerers, quadrupole_supplies=quads,
+        quadrupole_families=["SQFI", "SQFO"], skew_families=["SXCISKW", "SXCOSKW"],
         rf_device=rf["pc"], rf_property="set_current", rf_unit="Hz",
     )

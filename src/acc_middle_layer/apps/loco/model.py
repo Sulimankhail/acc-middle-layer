@@ -2,13 +2,13 @@
 
 * OrmModel: linear 6D closed-orbit response at fixed RF of thin steerers at
   the BPMs, from one ``find_m66`` (path length and dispersion included);
-* SupplyModel: the facility's lattice as an in-process twin
+* GroupModel: the facility's lattice as an in-process twin
   (control.sim.SimControlSystem): supplies settled at their nominal
-  currents, parameter-group currents applied through the Liaison Manager and
-  Translation Service -- what the twin does, so a twin measurement is
-  reproduced to the linearisation floor. Steerer columns are per unit of the
-  supply (A): kick per A from each supply's own conversion over the
-  measurement's +-step.
+  currents, parameter groups (supplies, magnets, skew supplies; see
+  groups.py) applied through the Liaison Manager and Translation Service --
+  what the twin does, so a twin measurement is reproduced to the
+  linearisation floor. Steerer columns are per unit of the supply (A): kick
+  per A from each supply's own conversion over the measurement's +-step.
 """
 from __future__ import annotations
 
@@ -21,7 +21,8 @@ import numpy as np
 from dt4acc_lib.model.utils.command import BehaviourOnError, Command, ReadCommand
 
 from ...control.sim import SimControlSystem
-from ...core.models import OrbitResponse, ParameterGroup
+from ...core.models import OpticsAtBpms, OrbitResponse, ParameterGroup
+from .groups import with_nominal
 from ...facility.base import FacilitySetup
 
 
@@ -100,17 +101,16 @@ def kick(element, plane: int) -> float:
     return float(ka[plane])
 
 
-class SupplyModel:
+class GroupModel:
     def __init__(self, ring: at.Lattice, lm, ts, setup: FacilitySetup, response: OrbitResponse,
-                 groups: Sequence[str]):
+                 group_specs: Sequence[dict]):
         self.cs = SimControlSystem(ring, lm, ts, orbit_device=setup.orbit_device,
                                    orbit_properties=setup.orbit_properties)
         asyncio.run(self.cs.settle_supplies())
         self._base = copy.deepcopy(self.cs.sim.acc)
         self.setup, self.response = setup, response
         prop = setup.supply_property
-        self.groups = [ParameterGroup(device=g, property=prop, nominal=self.read(g, prop), unit=setup.supply_unit)
-                       for g in groups]
+        self.groups: list[ParameterGroup] = with_nominal(group_specs, self.read)
         names = {e.FamName: k for k, e in enumerate(self.cs.ring)}
         steer = {s.supply: s for s in setup.steerers}
         index, plane, factor = [], [], []
@@ -121,7 +121,7 @@ class SupplyModel:
             k = []
             for v in (i0 + step, i0 - step):
                 self.reset()
-                self.put({dev: v})
+                self.put({(dev, prop): v})
                 k.append(kick(self.cs.ring[names[s.element]], pl))
             index.append(names[s.element]); plane.append(pl); factor.append((k[0] - k[1]) / (2 * step))
         self.reset()
@@ -134,16 +134,26 @@ class SupplyModel:
     def reset(self):
         self.cs.sim.acc = copy.deepcopy(self._base)
 
-    def put(self, currents):
+    def put(self, values):
+        """values: {(device, property): value}, through the liaison."""
         async def run():
-            for dev, v in currents.items():
-                await self.cs.update(Command(id=dev, property=self.setup.supply_property, value=v,
+            for (dev, prop), v in values.items():
+                await self.cs.update(Command(id=dev, property=prop, value=v,
                                              behaviour_on_error=BehaviourOnError.stop))
         asyncio.run(run())
 
     def matrix(self, p: np.ndarray) -> np.ndarray:
         self.reset()
-        self.put({g.device: g.nominal * (1 + e) for g, e in zip(self.groups, p)})
+        self.put({(g.device, g.property): g.value(e) for g, e in zip(self.groups, p)})
         return self.orm.orm()
+
+    def optics(self, p: np.ndarray) -> OpticsAtBpms:
+        """Beta functions and dispersion at the BPMs with the groups at p."""
+        self.reset()
+        self.put({(g.device, g.property): g.value(e) for g, e in zip(self.groups, p)})
+        idx = list(self.response.bpm_index)
+        _, _, ed = self.cs.ring.get_optics(refpts=idx)
+        return OpticsAtBpms(bpms=self.response.bpms, s=ed.s_pos.tolist(), beta_x=ed.beta[:, 0].tolist(),
+                            beta_y=ed.beta[:, 1].tolist(), eta_x=ed.dispersion[:, 0].tolist())
 
 

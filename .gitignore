@@ -3,4 +3,6 @@ __pycache__/
 .venv/
 venv*/
 .idea/
-results/
+# raw measurement runs (orbit at every element, every step) are large; the
+# derived models and the plots in results/ are kept
+results/**/*_run.json

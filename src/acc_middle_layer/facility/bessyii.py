@@ -74,6 +74,7 @@ def setup(control_system: str = "epics", lattice_file: Optional[str] = None,
         attribute_of=EPICS_FIELDS if control_system == "epics" else {},
         orbit_device="beam:orbit", orbit_properties={"x": "x", "y": "y"},
         bpms=bpms, bpm_elements=bpms, steerers=steerers, quadrupole_supplies=quads,
+        quadrupole_families=["quadrupoles"],
         rf_device=MASTER_CLOCK, rf_property="freq", rf_unit="Hz",
     )
 

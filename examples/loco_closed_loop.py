@@ -1,9 +1,11 @@
-"""LOCO closed loop by power supply (MML's QuadFit 1), on any facility:
+"""LOCO closed loop on any facility, with a choice of parameter groups
+(--groups supply: MML QuadFit 1, magnet: QuadFit 5; --skew: + skew
+quadrupole supplies, SkewFit):
 
-  1. errors onto the SQFI / SQFO supplies (nominal x (1 + e)),
+  1. errors onto those groups (relative; skew: absolute, A),
   2. LOCO stage 1, measure (apps.loco.measure: steerer response [+ RF
      response]) -> OrbitResponse [+ Dispersion], LocoMeasurement,
-  3. LOCO stage 3, fit by supply (apps.loco.by_supply) -> LocoResult,
+  3. LOCO stage 3, fit those groups (apps.loco.run) -> LocoResult,
   4. fitted vs injected.
 
     python examples/loco_closed_loop.py --facility maxiv_r1 --control sim   --steerers 4
@@ -23,11 +25,12 @@ from pathlib import Path
 import numpy as np
 from dt4acc_lib.model.utils.command import BehaviourOnError, Command, ReadCommand
 
-from acc_middle_layer.apps.loco import by_supply
-from acc_middle_layer.apps.loco.measure import measure as loco_measure
-from acc_middle_layer.core.models import OrbitResponse
 import importlib
 
+from acc_middle_layer.apps.loco import groups as loco_groups
+from acc_middle_layer.apps.loco import run as loco_run
+from acc_middle_layer.apps.loco.measure import measure as loco_measure
+from acc_middle_layer.core.models import OrbitResponse
 from acc_middle_layer.facility.base import bpm_index
 
 
@@ -40,7 +43,10 @@ def parse_args():
     p.add_argument("--steerers", type=int, default=0, help="first N HCM and N VCM only (0: all)")
     p.add_argument("--kick", type=float, default=2e-5, help="rad")
     p.add_argument("--rf-step", type=float, default=0.0, help="Hz on the RF supply (0: no dispersion)")
-    p.add_argument("--error", type=float, default=2e-3, help="rms relative error on the quadrupole supplies")
+    p.add_argument("--groups", choices=("supply", "magnet"), default="supply")
+    p.add_argument("--skew", action="store_true", help="also the skew quadrupole supplies")
+    p.add_argument("--error", type=float, default=2e-3, help="rms relative error on the quadrupole groups")
+    p.add_argument("--skew-error", type=float, default=0.5, help="rms error on the skew supplies, A")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--iter", type=int, default=6)
     p.add_argument("--out", default=None, help="default results/<facility>/loco_<control>")
@@ -49,6 +55,14 @@ def parse_args():
 
 def facility(a):
     return importlib.import_module(f"acc_middle_layer.facility.{a.facility}")
+
+
+def group_specs(a, setup):
+    yp, lm, _ = facility(a).managers()
+    specs = (loco_groups.by_supply if a.groups == "supply" else loco_groups.by_magnet)(setup, yp, lm)
+    if a.skew:
+        specs += loco_groups.skew(setup, yp, lm)
+    return specs
 
 
 async def measure(a):
@@ -74,32 +88,42 @@ async def measure(a):
         from acc_middle_layer.control.epics import EpicsControlSystem
         cs = EpicsControlSystem(a.prefix, setup.attribute_of)
 
-    # 1. the "machine": quadrupole supplies at nominal x (1 + e)
-    err = a.error * np.random.default_rng(a.seed).standard_normal(len(setup.quadrupole_supplies))
-    for dev, e in zip(setup.quadrupole_supplies, err):
-        i0 = await cs.read(ReadCommand(id=dev, property=setup.supply_property))
-        await cs.update(Command(id=dev, property=setup.supply_property, value=i0 * (1 + e),
+    # 1. the "machine": errors on the groups (relative; skew: absolute, A)
+    specs = group_specs(a, setup)
+    rng = np.random.default_rng(a.seed)
+    err = np.array([(a.skew_error if g.get("mode") == "absolute" else a.error) * rng.standard_normal()
+                    for g in specs])
+    for g, e in zip(specs, err):
+        v0 = await cs.read(ReadCommand(id=g["device"], property=g["property"]))
+        v = v0 + e * g.get("scale", 1.0) if g.get("mode") == "absolute" else v0 * (1 + e)
+        await cs.update(Command(id=g["device"], property=g["property"], value=v,
                                 behaviour_on_error=BehaviourOnError.stop))
-    print(f"{len(err)} quadrupole supplies changed, rms {err.std():.2e}", flush=True)
+    print(f"errors on {len(specs)} groups ({a.groups}{', skew' if a.skew else ''}), "
+          f"relative rms {err[[g.get('mode') != 'absolute' for g in specs]].std():.2e}", flush=True)
 
     # 2. LOCO stage 1: measure
     m = await loco_measure(cs, setup, ts, idx, out, kick=a.kick, rf_step=a.rf_step or None,
-                           notes=dict(injected=dict(zip(setup.quadrupole_supplies, err.tolist())), seed=a.seed))
+                           notes=dict(injected={g["device"]: e for g, e in zip(specs, err.tolist())},
+                                      groups=a.groups, skew=a.skew, seed=a.seed))
     await cs.close()
     print(f"measured: {m.orbit_response}" + (f", {m.dispersion}" if m.dispersion else ""), flush=True)
-    return setup, ring, err, m
+    return setup, ring, specs, err, m
 
 
 def main(a):
     a.out = a.out or f"results/{a.facility}/loco_{a.control}"
-    setup, ring, err, m = asyncio.run(measure(a))
-    # 3. LOCO stage 3: fit by supply (offline: needs no control system)
+    setup, ring, specs, err, m = asyncio.run(measure(a))
+    # 3. LOCO stage 3: fit the groups (offline: needs no control system)
     _, lm, ts = facility(a).managers()
     resp = OrbitResponse.load(m.orbit_response)
-    result = by_supply.fit(resp, setup, ring, lm, ts, truth=err, n_iter=a.iter, response_file=m.orbit_response)
+    result = loco_run.fit(resp, setup, ring, lm, ts, groups=specs, truth=err, n_iter=a.iter,
+                          response_file=m.orbit_response)
     result.save(Path(a.out) / "loco_result.json")
     d = result.fit_minus_truth()
-    print(f"4. fitted - injected: rms {d.std():.2e}, max {np.abs(d).max():.2e} (injected rms {err.std():.2e})")
+    for kind in sorted({g.kind for g in result.groups}):
+        k = np.array([g.kind == kind for g in result.groups])
+        print(f"4. {kind:6s} ({k.sum()}): fitted - injected rms {d[k].std():.2e}, max {np.abs(d[k]).max():.2e} "
+              f"(injected rms {err[k].std():.2e})")
 
 
 if __name__ == "__main__":

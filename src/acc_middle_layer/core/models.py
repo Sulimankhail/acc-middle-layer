@@ -122,14 +122,71 @@ class Dispersion(Model):
 
 # --- LOCO ------------------------------------------------------------------------
 
+class GroupChange(Model):
+    device: str
+    property: str
+    before: float
+    after: float
+    fitted: float                               # the LocoResult's p for this group
+
+
+class LocoState(Model):
+    label: str                                  # nominal | errors | corrected_1 | ...
+    measurement: str                            # LocoMeasurement file
+    result: str                                 # LocoResult file
+    correction: Optional[str] = None            # Correction applied *after* this state
+
+
+class LocoCampaign(Model):
+    """A sequence of LOCO measurements and fits on one machine, in order."""
+
+    facility: str
+    control_system: str
+    groups: str
+    states: List[LocoState] = Field(default_factory=list)
+    notes: Dict[str, Any] = Field(default_factory=dict)
+
+
+class Correction(Model):
+    """What a LOCO correction wrote: every group from ``before`` to
+    ``after`` (relative groups: before / (1 + fraction p); absolute:
+    before - fraction p scale)."""
+
+    facility: str
+    result: Optional[str] = None                # LocoResult file it applied
+    fraction: float = 1.0
+    changes: List[GroupChange]
+    t: float = Field(default_factory=time.time)
+
 class ParameterGroup(Model):
-    """A fit parameter: one device (e.g. a power supply), varied relative to
-    ``nominal``; what it drives in the lattice is the Liaison Manager's."""
+    """A fit parameter: one device property of the Liaison Manager (a power
+    supply's current, a magnet's main strength, ...); what it drives in the
+    lattice is the Liaison Manager's. ``relative``: value = nominal (1 + p);
+    ``absolute`` (nominal ~ 0, e.g. skew quadrupoles): value = nominal + p * scale."""
 
     device: str
     property: str
     nominal: float
     unit: str
+    kind: str = "supply"                        # supply | magnet | skew
+    mode: str = "relative"                      # relative | absolute
+    scale: float = 1.0
+
+    def value(self, p: float) -> float:
+        return self.nominal * (1 + p) if self.mode == "relative" else self.nominal + p * self.scale
+
+
+class OpticsAtBpms(Model):
+    """Linear optics of a lattice model at the BPMs."""
+
+    bpms: List[str]
+    s: List[float]                              # m
+    beta_x: List[float]                         # m
+    beta_y: List[float]                         # m
+    eta_x: List[float]                          # m
+
+    def array(self, name: str) -> np.ndarray:
+        return np.asarray(getattr(self, name), float)
 
 
 class LocoMeasurement(Model):
@@ -147,8 +204,8 @@ class LocoResult(Model):
     facility: str
     response: Optional[str] = None              # OrbitResponse file
     groups: List[ParameterGroup]
-    fitted_relative: List[float]                # (value / nominal - 1) per group
-    truth_relative: Optional[List[float]] = None    # closed-loop tests: what was injected
+    fitted_relative: List[float]                # per group: p (relative: value / nominal - 1; absolute: in scale)
+    truth_relative: Optional[List[float]] = None    # closed-loop tests: what was injected, same convention
     bpm_gain: List[float]
     steerer_gain: List[float]
     chi2: List[float]                           # per iteration, chi2 / N
@@ -156,6 +213,9 @@ class LocoResult(Model):
     n_singular_values: List[int]
     sigma: Dict[str, Any] = Field(default_factory=dict)       # noise model used
     model_check: Dict[str, float] = Field(default_factory=dict)
+    design_optics: Optional[OpticsAtBpms] = None    # model with all groups at nominal
+    fitted_optics: Optional[OpticsAtBpms] = None    # model with the fitted groups
+    truth_optics: Optional[OpticsAtBpms] = None     # closed-loop tests: model with the injected errors
     settings: Dict[str, Any] = Field(default_factory=dict)
 
     def fit_minus_truth(self) -> Optional[np.ndarray]:
