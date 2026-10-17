@@ -36,12 +36,16 @@ class OrmModel:
     """
 
     def __init__(self, ring_fn: Callable[[], at.Lattice], steerer_index: Sequence[int],
-                 steerer_plane: Sequence[int], steerer_factor: Sequence[float], bpm_index: Sequence[int]):
+                 steerer_plane: Sequence[int], steerer_factor: Sequence[float], bpm_index: Sequence[int],
+                 steerer_length: Sequence[float] = ()):
         self.ring_fn = ring_fn
         self.j = np.asarray(steerer_index)
         self.plane = np.asarray(steerer_plane)        # 0: x' kick, 1: y' kick
         self.factor = np.asarray(steerer_factor)      # KickAngle per unit of the device value
         self.bpm = np.asarray(bpm_index)
+        # a kick spread over an element of length L (host magnet's dipole
+        # term) leaves the element with offset theta L / 2 as well
+        self.length = np.asarray(steerer_length, float) if len(steerer_length) else np.zeros(len(self.j))
 
     def orm(self, with_dispersion: bool = False, df_hz: float = 1.0) -> np.ndarray:
         ring = self.ring_fn()
@@ -51,12 +55,13 @@ class OrmModel:
         T = {int(r): m for r, m in zip(refs, ms)}
         eye = np.eye(6)
         cols = []
-        for aj, pl, f in zip(a, self.plane, self.factor):
+        for aj, pl, f, length in zip(a, self.plane, self.factor, self.length):
             ta = T[int(aj)]
             ta_inv = np.linalg.inv(ta)
             ma = ta @ m0 @ ta_inv
             e = np.zeros(6)
             e[1 if pl == 0 else 3] = f
+            e[0 if pl == 0 else 2] = f * length / 2
             za = np.linalg.solve(eye - ma, e)
             z0 = ta_inv @ za                     # at the ring start, before the turn reaches a
             col_x, col_y = [], []
@@ -81,10 +86,25 @@ class OrmModel:
         return (out[0] - out[1]) / (2 * df_hz)
 
 
+def kick(element, plane: int) -> float:
+    """Kick (rad) a steerer puts on its element: KickAngle where there is
+    one, else the integrated dipole term of a host magnet (x: -PolynomB[0] L,
+    y: PolynomA[0] L)."""
+    ka = np.asarray(getattr(element, "KickAngle", (0.0, 0.0)), float)
+    length = float(getattr(element, "Length", 0.0) or 0.0)
+    if length:
+        if plane == 0:
+            ka = ka + np.array([-float(np.atleast_1d(element.PolynomB)[0]) * length, 0.0])
+        else:
+            ka = ka + np.array([0.0, float(np.atleast_1d(element.PolynomA)[0]) * length])
+    return float(ka[plane])
+
+
 class SupplyModel:
     def __init__(self, ring: at.Lattice, lm, ts, setup: FacilitySetup, response: OrbitResponse,
                  groups: Sequence[str]):
-        self.cs = SimControlSystem(ring, lm, ts, orbit_device=setup.orbit_device)
+        self.cs = SimControlSystem(ring, lm, ts, orbit_device=setup.orbit_device,
+                                   orbit_properties=setup.orbit_properties)
         asyncio.run(self.cs.settle_supplies())
         self._base = copy.deepcopy(self.cs.sim.acc)
         self.setup, self.response = setup, response
@@ -97,15 +117,16 @@ class SupplyModel:
         for dev, step in zip(response.steerers, response.steps):
             s = steer[dev]
             i0 = self.read(dev, prop)
-            ka = []
+            pl = 0 if s.plane == "x" else 1
+            k = []
             for v in (i0 + step, i0 - step):
                 self.reset()
                 self.put({dev: v})
-                ka.append(np.asarray(self.cs.ring[names[s.element]].KickAngle, float))
-            pl = 0 if s.plane == "x" else 1
-            index.append(names[s.element]); plane.append(pl); factor.append((ka[0][pl] - ka[1][pl]) / (2 * step))
+                k.append(kick(self.cs.ring[names[s.element]], pl))
+            index.append(names[s.element]); plane.append(pl); factor.append((k[0] - k[1]) / (2 * step))
         self.reset()
-        self.orm = OrmModel(lambda: self.cs.ring, index, plane, factor, response.bpm_index)
+        self.orm = OrmModel(lambda: self.cs.ring, index, plane, factor, response.bpm_index,
+                            [float(getattr(self.cs.ring[i], "Length", 0.0) or 0.0) for i in index])
 
     def read(self, dev: str, prop: str) -> float:
         return float(asyncio.run(self.cs.read(ReadCommand(id=dev, property=prop))))

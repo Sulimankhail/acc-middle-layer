@@ -41,6 +41,14 @@ def _uuid(entry) -> str:
     return entry.get("uuid") or (entry.get("uuids") or [""])[0]
 
 
+def lattice(path: Optional[str] = None):
+    """The twin's lattice (dt4acc's loader)."""
+    from dt4acc.core.bl import handle_lattice
+
+    handle_lattice.lattice_loader.set_lattice_file(Path(path or os.environ["DT4ACC_LATTICE_FILE"]))
+    return handle_lattice.lattice_loader.load()
+
+
 def setup(control_system: str = "tango", lattice_file: Optional[str] = None,
           device_db: Optional[str] = None) -> FacilitySetup:
     yp, _, _ = managers()

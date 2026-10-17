@@ -10,8 +10,8 @@ simulation; only the control-system layer differs.
 ```
 src/acc_middle_layer/
   core/       commands, engines, views, data models, ControlSystem protocol
-  control/    tango, (epics), sim
-  facility/   maxiv_r1, (bessyii)
+  control/    tango, epics, sim
+  facility/   maxiv_r1 (Tango), bessyii (EPICS)
   apps/       response -> steerer_response, rf_response -> loco/ (README)
 examples/     entry points per facility
 docs/architecture.md
@@ -35,5 +35,6 @@ Needs dt4acc-lib (patterns), and for a facility its generated setup
 ## Try it
 
 ```bash
-python examples/maxiv_r1/loco_closed_loop.py --control sim --steerers 4 --rf-step 500
+python examples/loco_closed_loop.py --facility maxiv_r1 --control sim --steerers 4 --rf-step 500
+python examples/loco_closed_loop.py --facility bessyii  --control sim
 ```

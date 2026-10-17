@@ -8,8 +8,8 @@ offline studies.
   its lattice properties translated forward, core.device_values); a lattice
   element property is read as is;
 * the closed orbit (find_orbit6 at every element) is readable as
-  (orbit_device, "orbit_x" / "orbit_y"), named like the Tango twin's ring
-  simulator so that facility code is the same;
+  (orbit_device, orbit_properties[plane]), named as the facility's twin
+  publishes it, so that facility code is the same;
 * ``await settle_supplies()``: every supply written once at the current
   translated from the loaded lattice, as dt4acc's twin does at start-up.
 """
@@ -28,12 +28,16 @@ from ..core.device_values import device_value, devices_with, lattice_ids
 
 class SimControlSystem:
     def __init__(self, ring: at.Lattice, lm, ts, *, orbit_device: str = "orbit",
+                 orbit_properties: Optional[Dict[str, str]] = None,
                  rewriter: Optional[CommandRewriter] = None):
         self.sim = PyATAcceleratorSimulator(at_lattice=ring)
         self.lm, self.ts = lm, ts
         self.rw = rewriter or CommandRewriter(lm, ts)
         self.orbit_device = orbit_device
+        props = orbit_properties or {"x": "orbit_x", "y": "orbit_y"}
+        self._orbit_column = {props["x"]: 0, props["y"]: 2}
         self.n_updates = 0
+        self._orbit_cache = (None, None)        # (n_updates, orbit at every element)
 
     @property
     def ring(self) -> at.Lattice:
@@ -56,8 +60,10 @@ class SimControlSystem:
     # --- ControlSystem ------------------------------------------------------------
     async def read(self, cmd: ReadCommand) -> Any:
         if cmd.id == self.orbit_device:
-            _, o = at.find_orbit6(self.ring, refpts=range(len(self.ring)))
-            return np.asarray(o[:, {"orbit_x": 0, "orbit_y": 2}[cmd.property]])
+            if self._orbit_cache[0] != self.n_updates:   # one closed-orbit solve per lattice state
+                _, o = at.find_orbit6(self.ring, refpts=range(len(self.ring)))
+                self._orbit_cache = (self.n_updates, o)
+            return np.asarray(self._orbit_cache[1][:, self._orbit_column[cmd.property]])
         if lattice_ids(self.lm, cmd.id, cmd.property):
             return device_value(self.lm, self.ts, self._peek, cmd.id, cmd.property)
         return self._peek(cmd.id, cmd.property)

@@ -82,4 +82,6 @@ Command Rewriter; the measurement stores both.
 
 * `maxiv_r1` (Tango): devices in the twin's device view -- power converters
   drive the magnets through the liaison and excitation curves;
-* `bessyii` (EPICS): to come.
+* `bessyii` (EPICS, p4p over PVA): devices from dt4acc's BESSY II twin
+  (device database, liaison tables, 6D lattice); PVs `{prefix}:{supply}:set`,
+  orbit `{prefix}:beam:orbit:x|y`; steerers are kicks on host sextupoles.
