@@ -155,8 +155,9 @@ def main(a):
     def state(label):
         m, truth = asyncio.run(sess.measure_state(label, nominal))
         r, path = sess.fit_state(label, m, truth)
-        camp.states.append(LocoState(label=label, measurement=str(sess.out / label / "loco_measurement.json"),
-                                     result=str(path)))
+        # paths relative to the campaign file: the campaign can be moved / fetched
+        camp.states.append(LocoState(label=label, measurement=f"{label}/loco_measurement.json",
+                                     result=f"{label}/loco_result.json"))
         camp.save(sess.out / "campaign.json")
         return r, path
 
@@ -167,7 +168,7 @@ def main(a):
     for k in range(1, a.corrections + 1):
         corr_file = sess.out / f"correction_{k}.json"
         asyncio.run(apply_correction(sess, r, path, corr_file))
-        camp.states[-1].correction = str(corr_file)
+        camp.states[-1].correction = corr_file.name
         r, path = state(f"corrected_{k}")
     print("campaign:", sess.out / "campaign.json")
 

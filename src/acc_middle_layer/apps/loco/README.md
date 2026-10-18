@@ -66,10 +66,11 @@ unweighted χ², which stalls by-supply fits (see dt4acc_agent
 | BESSY II | in-process sim | 48 + 64 | 54 | 7.1e-5 | 6.3e-5 (injected 1.7e-3) |
 | BESSY II | dt4acc twin, EPICS (z3) | 48 + 64 | 54 | 7.1e-5 (= sim, to all digits) | 6.3e-5 (= sim) |
 
-Correction loop, BESSY II sim (`results/bessyii/correction_sim`, plots in
-`plots/`): β-beat from the injected supply errors 6.6 % (x) / 2.6 % (y)
-rms; after one correction the remaining error is the fit's (6e-5), β-beat
-< 0.01 %.
+Correction loop, BESSY II, by supply (`results/bessyii/correction_sim` and
+`correction_epics`, plots in `plots/`): β-beat from the injected supply
+errors 6.58 % (x) / 2.63 % (y) rms; after one correction the remaining error
+is the fit's (6e-5), β-beat 0.004 % / 0.003 %. The EPICS twin on z3 gives
+the same numbers as the sim.
 
 The BESSY II floor (5e-5) is the focusing inside the host sextupoles, which
 the thin-kick model leaves out.

@@ -80,10 +80,20 @@ def chi2(states: Dict[str, LocoResult], out: Path) -> Path:
     return out
 
 
-def campaign(c: LocoCampaign, out_dir: Path) -> List[Path]:
+def resolve(path: str, campaign_dir: Path) -> Path:
+    """A campaign's file: relative to the campaign file, or an absolute path
+    from where it was written (found again by its <state>/<file> ending)."""
+    p = Path(path)
+    for cand in (campaign_dir / p, p, campaign_dir / p.parent.name / p.name):
+        if cand.exists():
+            return cand
+    raise FileNotFoundError(path)
+
+
+def campaign(c: LocoCampaign, out_dir: Path, campaign_dir: Path) -> List[Path]:
     """All plots of a LocoCampaign into out_dir."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    states = {s.label: LocoResult.load(s.result) for s in c.states}
+    states = {s.label: LocoResult.load(resolve(s.result, campaign_dir)) for s in c.states}
     title = f"{c.facility}, {c.control_system}, groups by {c.groups}"
     files = [beta_beat(states, out_dir / "beta_beat.png", f"β beating, {title}"), chi2(states, out_dir / "chi2.png")]
     for label, r in states.items():

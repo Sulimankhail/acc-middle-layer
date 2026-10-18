@@ -13,5 +13,5 @@ from acc_middle_layer.core.models import LocoCampaign
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else path.parent / "plots"
-    for f in campaign(LocoCampaign.load(path), out):
+    for f in campaign(LocoCampaign.load(path), out, path.parent):
         print(f)
