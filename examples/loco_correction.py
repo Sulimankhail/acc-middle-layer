@@ -143,18 +143,20 @@ async def apply_correction(sess, result: LocoResult, result_file, out):
     return c
 
 
-def main(a):
+async def main(a):
+    """One event loop for the whole campaign: PyTango's asyncio mode binds
+    to the first loop it is used in."""
     a.out = a.out or f"results/{a.facility}/correction_{a.control}"
     sess = Session(a)
     sess.out.mkdir(parents=True, exist_ok=True)
     camp = LocoCampaign(facility=sess.setup.name, control_system=a.control, groups=a.groups + ("+skew" if a.skew else ""),
                         notes=dict(error=a.error, skew_error=a.skew_error, seed=a.seed, kick=a.kick,
                                    n_steerers=len(sess.setup.steerers), n_groups=len(sess.specs)))
-    nominal = asyncio.run(nominal_values(sess))
+    nominal = await nominal_values(sess)
 
-    def state(label):
-        m, truth = asyncio.run(sess.measure_state(label, nominal))
-        r, path = sess.fit_state(label, m, truth)
+    async def state(label):
+        m, truth = await sess.measure_state(label, nominal)
+        r, path = await asyncio.to_thread(sess.fit_state, label, m, truth)   # the model runs its own loop
         # paths relative to the campaign file: the campaign can be moved / fetched
         camp.states.append(LocoState(label=label, measurement=f"{label}/loco_measurement.json",
                                      result=f"{label}/loco_result.json"))
@@ -162,16 +164,16 @@ def main(a):
         return r, path
 
     if not a.no_nominal:
-        state("nominal")
-    asyncio.run(inject(sess))
-    r, path = state("errors")
+        await state("nominal")
+    await inject(sess)
+    r, path = await state("errors")
     for k in range(1, a.corrections + 1):
         corr_file = sess.out / f"correction_{k}.json"
-        asyncio.run(apply_correction(sess, r, path, corr_file))
+        await apply_correction(sess, r, path, corr_file)
         camp.states[-1].correction = corr_file.name
-        r, path = state(f"corrected_{k}")
+        r, path = await state(f"corrected_{k}")
     print("campaign:", sess.out / "campaign.json")
 
 
 if __name__ == "__main__":
-    main(parse_args())
+    asyncio.run(main(parse_args()))

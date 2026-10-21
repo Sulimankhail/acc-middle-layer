@@ -36,6 +36,9 @@ class FacilitySetup(Model):
     rf_unit: Optional[str] = None
     supply_property: str = "set_current"
     supply_unit: str = "A"
+    tune_device: Optional[str] = None       # where the tunes are read
+    tune_properties: Dict[str, str] = {}    # plane -> property ("x" -> "hor")
+    tune_knobs: Dict[str, List[str]] = {}   # knob -> the supplies it moves together
 
 
 def bpm_index(setup: FacilitySetup, ring) -> List[int]:

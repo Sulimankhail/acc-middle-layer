@@ -72,6 +72,12 @@ errors 6.58 % (x) / 2.63 % (y) rms; after one correction the remaining error
 is the fit's (6e-5), β-beat 0.004 % / 0.003 %. The EPICS twin on z3 gives
 the same numbers as the sim.
 
+Correction loop, MAX IV R1, by supply, 36 + 36 steerers, 7 groups
+(`results/maxiv_r1/correction_tango`, dt4acc twin over Tango on z3, 59 min):
+β-beat from the injected supply errors (1.47e-3 rms) 1.34 % (x) rms; after
+one correction 0.000 %, fitted − injected 2.9e-7 -- the same numbers as the
+in-process sim.
+
 The BESSY II floor (5e-5) is the focusing inside the host sextupoles, which
 the thin-kick model leaves out.
 

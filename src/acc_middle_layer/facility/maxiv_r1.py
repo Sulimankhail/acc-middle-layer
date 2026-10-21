@@ -5,6 +5,11 @@ MAX IV's MML and validated against it): the Liaison Manager / Translation
 Service tables (``load_managers``) and the device database
 (``accelerator_setup_maxiv_r1.json``). At MAX IV magnets are driven through
 their power converters: steerers and quadrupoles are addressed by supply.
+
+Tune knobs: MML's are SQFO and PFS (the dipoles' pole-face strips, the
+vertical knob). PFS is not in the twin (MML computes it, ``getPFSonline``),
+so for now SQFI and SQFO: both focus horizontally, their tune responses are
+nearly parallel (condition ~70 on R1.mat) -- not MAX IV's operational knobs.
 """
 from __future__ import annotations
 
@@ -18,7 +23,8 @@ from typing import Optional
 from .base import FacilitySetup, Steerer
 
 NAME = "maxiv_r1"
-RING_SIMULATOR = "simulator/ringsimulator/ringsimulator"     # the dt4acc twin's orbit
+RING_SIMULATOR = "simulator/ringsimulator/ringsimulator"     # the dt4acc twin's orbit and tunes
+TUNE_FAMILIES = ("SQFI", "SQFO")         # interim, see above
 TANGO_ATTRIBUTES = {"set_current": "current_set", "rdbk_current": "current_readback",
                     "main_strength": "magnetic_strength"}
 
@@ -69,4 +75,6 @@ def setup(control_system: str = "tango", lattice_file: Optional[str] = None,
         steerers=steerers, quadrupole_supplies=quads,
         quadrupole_families=["SQFI", "SQFO"], skew_families=["SXCISKW", "SXCOSKW"],
         rf_device=rf["pc"], rf_property="set_current", rf_unit="Hz",
+        tune_device=RING_SIMULATOR, tune_properties={"x": "hor", "y": "vert"},
+        tune_knobs={f: sorted({db[m]["pc"] for m in yp.get(f)}) for f in TUNE_FAMILIES},
     )

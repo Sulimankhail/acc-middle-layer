@@ -25,7 +25,7 @@ facility are the generated ones the twin runs on.
 ## Layers
 
 ```
-apps/        what a physicist runs: orbit response, LOCO, (tune correction, BBA)
+apps/        what a physicist runs: orbit response, LOCO, tune correction, (BBA)
              -- written against commands and event documents only
 facility/    per facility: managers, device families (yellow pages), BPM /
              orbit addressing, step sizes, units

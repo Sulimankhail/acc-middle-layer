@@ -7,7 +7,9 @@ Sources (dt4acc): the Liaison Manager / Translation Service tables
 power converters; a steerer is a kick on its host sextupole (the liaison
 maps supply ``HS1PD1R`` to ``S1MD1R``'s ``x_kick``). EPICS PVs
 ``{prefix}:{supply}:set`` / ``:rdbk``; the twin's closed orbit at every
-lattice element ``{prefix}:beam:orbit:x`` / ``:y``.
+lattice element ``{prefix}:beam:orbit:x`` / ``:y``; the tunes (phase
+advance over the ring / 2 pi) ``{prefix}:TUNEZR:flq:rdH`` / ``:rdV``. Tune
+correction knobs as in MML (``Tune Corrector``): Q3 (QD) and Q4 (QF).
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ NAME = "bessyii"
 EPICS_FIELDS = {"set_current": "set", "rdbk_current": "rdbk"}
 MASTER_CLOCK = "MCLKHX251C"
 ENERGY = 1.7185e9
+TUNE_FAMILIES = ("Q3", "Q4")             # MML's "Tune Corrector" families
 
 
 @functools.lru_cache(maxsize=1)
@@ -76,7 +79,16 @@ def setup(control_system: str = "epics", lattice_file: Optional[str] = None,
         bpms=bpms, bpm_elements=bpms, steerers=steerers, quadrupole_supplies=quads,
         quadrupole_families=["quadrupoles"],
         rf_device=MASTER_CLOCK, rf_property="freq", rf_unit="Hz",
+        tune_device="TUNEZR:flq", tune_properties={"x": "rdH", "y": "rdV"},
+        tune_knobs={f: _quad_supplies(lm, [m for m in yp.get("quadrupoles") if m.startswith(f)])
+                    for f in TUNE_FAMILIES},
     )
+
+
+def _quad_supplies(lm, magnets):
+    from ..apps.loco.groups import _elements, _supplies_driving
+
+    return _supplies_driving(lm, _elements(lm, magnets), {"B2", "main_strength"})
 
 
 def _dev(supply: str):

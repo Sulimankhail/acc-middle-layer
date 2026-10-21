@@ -9,7 +9,8 @@ offline studies.
   element property is read as is;
 * the closed orbit (find_orbit6 at every element) is readable as
   (orbit_device, orbit_properties[plane]), named as the facility's twin
-  publishes it, so that facility code is the same;
+  publishes it, so that facility code is the same; the tunes (phase advance
+  over the ring / 2 pi) as (tune_device, tune_properties[plane]);
 * ``await settle_supplies()``: every supply written once at the current
   translated from the loaded lattice, as dt4acc's twin does at start-up.
 """
@@ -29,6 +30,7 @@ from ..core.device_values import device_value, devices_with, lattice_ids
 class SimControlSystem:
     def __init__(self, ring: at.Lattice, lm, ts, *, orbit_device: str = "orbit",
                  orbit_properties: Optional[Dict[str, str]] = None,
+                 tune_device: Optional[str] = None, tune_properties: Optional[Dict[str, str]] = None,
                  rewriter: Optional[CommandRewriter] = None):
         self.sim = PyATAcceleratorSimulator(at_lattice=ring)
         self.lm, self.ts = lm, ts
@@ -36,8 +38,12 @@ class SimControlSystem:
         self.orbit_device = orbit_device
         props = orbit_properties or {"x": "orbit_x", "y": "orbit_y"}
         self._orbit_column = {props["x"]: 0, props["y"]: 2}
+        self.tune_device = tune_device
+        tprops = tune_properties or {"x": "x", "y": "y"}
+        self._tune_plane = {tprops["x"]: 0, tprops["y"]: 1}
         self.n_updates = 0
         self._orbit_cache = (None, None)        # (n_updates, orbit at every element)
+        self._tune_cache = (None, None)
 
     @property
     def ring(self) -> at.Lattice:
@@ -59,6 +65,11 @@ class SimControlSystem:
 
     # --- ControlSystem ------------------------------------------------------------
     async def read(self, cmd: ReadCommand) -> Any:
+        if cmd.id == self.tune_device and cmd.property in self._tune_plane:   # may share the orbit's device
+            if self._tune_cache[0] != self.n_updates:
+                _, _, el = at.get_optics(self.ring, refpts=[len(self.ring)])
+                self._tune_cache = (self.n_updates, el.mu[-1][:2] / (2 * np.pi))
+            return float(self._tune_cache[1][self._tune_plane[cmd.property]])
         if cmd.id == self.orbit_device:
             if self._orbit_cache[0] != self.n_updates:   # one closed-orbit solve per lattice state
                 _, o = at.find_orbit6(self.ring, refpts=range(len(self.ring)))

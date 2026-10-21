@@ -222,3 +222,56 @@ class LocoResult(Model):
         if self.truth_relative is None:
             return None
         return np.asarray(self.fitted_relative) - np.asarray(self.truth_relative)
+
+
+# --- tune correction ----------------------------------------------------------------
+
+class TuneKnob(Model):
+    """Supplies moved together by one relative step: each supply's current
+    I0 (1 + k), I0 its current when the response was measured."""
+
+    name: str                                   # e.g. a yellow-pages family ("Q3")
+    supplies: List[str]
+    property: str = "set_current"
+    unit: str = "A"
+    nominal: List[float]                        # I0 per supply
+
+
+class TuneResponse(Model):
+    """Tune change per unit relative knob step, rows = planes (x, y),
+    central difference over +-``step``."""
+
+    facility: str
+    knobs: List[TuneKnob]
+    planes: List[str] = ["x", "y"]
+    tune_unit: str = "1"                        # phase advance / 2 pi
+    step: float                                 # relative knob step
+    tunes: List[float]                          # at the reference (all knobs at nominal)
+    matrix: List[List[float]]                   # [plane][knob]
+    run: Optional[str] = None                   # MeasurementRun file
+
+    def matrix_array(self) -> np.ndarray:
+        return np.asarray(self.matrix, float)
+
+
+class TuneIteration(Model):
+    tunes_before: List[float]
+    knob_steps: List[float]                     # relative k per knob, as applied
+    changes: List[GroupChange]                  # every supply, before / after (fitted = its knob's k)
+    tunes_after: List[float]
+
+
+class TuneCorrection(Model):
+    """Tunes to ``target`` with the knobs of a TuneResponse: per iteration
+    k = pinv(M) (target - tunes) (SVD, singular values below ``rcond`` of the
+    largest cut), applied as I += k I0."""
+
+    facility: str
+    response: Optional[str] = None              # TuneResponse file
+    target: List[float]
+    condition_number: float
+    rcond: float
+    tolerance: float
+    iterations: List[TuneIteration] = Field(default_factory=list)
+    converged: bool = False
+    t: float = Field(default_factory=time.time)
