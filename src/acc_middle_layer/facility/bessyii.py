@@ -81,6 +81,7 @@ def setup(control_system: str = "epics", lattice_file: Optional[str] = None,
         orbit_device="beam:orbit", orbit_properties={"x": "x", "y": "y"},
         bpms=bpms, bpm_elements=bpms, steerers=steerers, quadrupole_supplies=quads,
         quadrupole_families=["quadrupoles"],
+        skew_families=["skew_quadrupoles"] if yp.get("skew_quadrupoles") else [],   # MML CQS (dt4acc with them)
         # the master clock in kHz: the twin's PV (MCLKHX251C:freq, EGU kHz) or, in-process, the
         # Liaison Manager's device (master_clock:frequency, kHz = 1e-3 Hz of the cavities)
         rf_device=MASTER_CLOCK if control_system == "epics" else "master_clock",

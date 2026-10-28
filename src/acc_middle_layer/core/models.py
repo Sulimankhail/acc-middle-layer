@@ -439,6 +439,54 @@ class LocoDiagnostics(Model):
     t: float = Field(default_factory=time.time)
 
 
+# --- qualifying the control system interface ------------------------------------------
+
+class ActuatorCheck(Model):
+    """One actuator qualified (apps.qualify): setpoint + step written, read back,
+    the observables' response timed, the old setpoint written back. Times in s
+    from the write; ``change_times``: every change of the observables seen."""
+
+    device: str
+    property: str
+    step: float
+    unit: str = ""
+    status: str                                 # ok | no_readback | write_failed | setpoint_mismatch |
+                                                # no_response | not_settled | not_restored
+    detail: str = ""
+    setpoint_before: Optional[float] = None
+    setpoint_read: Optional[float] = None
+    response_time: Optional[float] = None       # first change of the observables
+    settled_time: Optional[float] = None        # last change before they stayed for `stable`
+    change_times: List[float] = Field(default_factory=list)
+    response_max: Dict[str, float] = Field(default_factory=dict)    # per observable, max |change|
+    restore_time: Optional[float] = None
+    restore_error: Dict[str, float] = Field(default_factory=dict)   # per observable, max |back - before|
+    restored: bool = False
+
+
+class Qualification(Model):
+    """The control system interface qualified for a measurement (LOCO step 0):
+    per actuator an ActuatorCheck; suggested settle parameters for the
+    Measurement Execution Engine: ``suggested_stable`` (margin x the longest gap
+    between two updates of the observables while settling), ``suggested_timeout``
+    (margin x the slowest settling)."""
+
+    facility: str
+    control_system: str
+    observables: List[str]
+    stable: float                               # used here: unchanged for this long = settled
+    timeout: float
+    poll: float
+    checks: List[ActuatorCheck]
+    counts: Dict[str, int] = Field(default_factory=dict)
+    passed: bool = False
+    max_update_gap: Optional[float] = None
+    suggested_stable: Optional[float] = None
+    suggested_timeout: Optional[float] = None
+    seconds: float = 0.0
+    t: float = Field(default_factory=time.time)
+
+
 # --- tune correction ----------------------------------------------------------------
 
 class TuneKnob(Model):

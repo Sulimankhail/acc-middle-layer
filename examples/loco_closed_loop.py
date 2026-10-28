@@ -52,6 +52,8 @@ def parse_args():
     p.add_argument("--jacobian-in", default=None,
                    help="LocoJacobian (.json / .json.gz) for the stages with a fixed Jacobian")
     p.add_argument("--jacobian-out", default=None, help="save the LocoJacobian (.json / .json.gz)")
+    p.add_argument("--stable", type=float, default=3.0, help="s: the orbit unchanged this long = settled")
+    p.add_argument("--timeout", type=float, default=10.0, help="s: settling at most")
     p.add_argument("--noise-reads", type=int, default=0,
                    help="measure BPM noise first (N orbit reads) and use it as the fit's weights")
     p.add_argument("--uniform-weights", action="store_true", help="one sigma for every BPM even with --noise-reads")
@@ -127,6 +129,7 @@ async def measure(a):
 
     rf_step = a.rf_step / HZ[setup.rf_unit or "Hz"] if a.rf_step else None     # --rf-step is in Hz
     m = await loco_measure(cs, setup, ts, idx, out, kick=a.kick, rf_step=rf_step, noise_reads=a.noise_reads,
+                           stable=a.stable, timeout=a.timeout,
                            notes=dict(injected={g["device"]: e for g, e in zip(specs, err.tolist())},
                                       groups=a.groups, skew=a.skew, seed=a.seed))
     await cs.close()
