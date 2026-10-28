@@ -52,6 +52,11 @@ def parse_args():
     p.add_argument("--jacobian-in", default=None,
                    help="LocoJacobian (.json / .json.gz) for the stages with a fixed Jacobian")
     p.add_argument("--jacobian-out", default=None, help="save the LocoJacobian (.json / .json.gz)")
+    p.add_argument("--noise-reads", type=int, default=0,
+                   help="measure BPM noise first (N orbit reads) and use it as the fit's weights")
+    p.add_argument("--uniform-weights", action="store_true", help="one sigma for every BPM even with --noise-reads")
+    p.add_argument("--sim-bpm-noise", type=float, default=0.0, help="sim only: BPM noise sigma, m")
+    p.add_argument("--sim-noisy-bpms", type=int, default=0, help="sim only: that many BPMs 30 times noisier")
     p.add_argument("--fit-plan", default=None,
                    help="LocoFitPlan JSON (fit stages, gains, options; e.g. examples/fit_plans/); default: one stage, all groups, --iter iterations")
     p.add_argument("--out", default=None, help="default results/<facility>/loco_<control>")
@@ -84,7 +89,16 @@ async def measure(a):
 
     if a.control == "sim":
         from acc_middle_layer.control.sim import SimControlSystem
-        cs = SimControlSystem(ring, lm, ts, orbit_device=setup.orbit_device, orbit_properties=setup.orbit_properties)
+        noise = None
+        if a.sim_bpm_noise:
+            noise = np.zeros((len(ring), 2))
+            noise[idx, :] = a.sim_bpm_noise
+            noisy = np.random.default_rng(a.seed + 100).choice(idx, size=a.sim_noisy_bpms, replace=False)
+            noise[noisy, :] *= 30
+            print(f"sim: BPM noise {a.sim_bpm_noise:g} m, {a.sim_noisy_bpms} BPMs x 30: "
+                  f"{sorted(ring[int(i)].FamName for i in noisy)}", flush=True)
+        cs = SimControlSystem(ring, lm, ts, orbit_device=setup.orbit_device, orbit_properties=setup.orbit_properties,
+                              orbit_noise=noise, noise_seed=a.seed)
         await cs.settle_supplies()                       # as the twin at start-up
     elif a.control == "tango":
         from acc_middle_layer.control.tango import TangoControlSystem
@@ -107,7 +121,7 @@ async def measure(a):
           f"relative rms {err[[g.get('mode') != 'absolute' for g in specs]].std():.2e}", flush=True)
 
     # 2. LOCO stage 1: measure
-    m = await loco_measure(cs, setup, ts, idx, out, kick=a.kick, rf_step=a.rf_step or None,
+    m = await loco_measure(cs, setup, ts, idx, out, kick=a.kick, rf_step=a.rf_step or None, noise_reads=a.noise_reads,
                            notes=dict(injected={g["device"]: e for g, e in zip(specs, err.tolist())},
                                       groups=a.groups, skew=a.skew, seed=a.seed))
     await cs.close()
@@ -124,6 +138,8 @@ def main(a):
     plan = LocoFitPlan.load(a.fit_plan) if a.fit_plan else None
     result = loco_run.fit(resp, setup, ring, lm, ts, groups=specs, truth=err, n_iter=a.iter, plan=plan,
                           jacobian_file=a.jacobian_in, jacobian_out=a.jacobian_out,
+                          noise_file=None if a.uniform_weights else m.bpm_noise,
+                          bpm_sigma=a.sim_bpm_noise or 1e-6,
                           response_file=m.orbit_response)
     result.save(Path(a.out) / "loco_result.json")
     d = result.fit_minus_truth()

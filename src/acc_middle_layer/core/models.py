@@ -112,6 +112,30 @@ class OrbitResponse(Model):
         return np.asarray(self.matrix, float)
 
 
+class BpmNoise(Model):
+    """BPM noise: the orbit read ``n_reads`` times, ``interval`` s apart, with
+    nothing changed; per BPM and plane the mean and the standard deviation
+    (ddof 1) of one reading. Rows of ``readings``: one read, BPMs x then y."""
+
+    facility: str
+    control_system: str
+    bpms: List[str]
+    bpm_index: List[int]
+    orbit_unit: str = "m"
+    n_reads: int
+    interval: float                             # s
+    mean_x: List[float]
+    mean_y: List[float]
+    std_x: List[float]
+    std_y: List[float]
+    readings: List[List[float]] = Field(default_factory=list)
+    t: float = Field(default_factory=time.time)
+
+    def sigma_rows(self) -> np.ndarray:
+        """one reading's sigma per response row (BPMs x then y)"""
+        return np.concatenate([np.asarray(self.std_x, float), np.asarray(self.std_y, float)])
+
+
 class Dispersion(Model):
     """Closed-orbit change per unit of the RF, rows = BPMs (x then y)."""
 
@@ -211,6 +235,7 @@ class LocoMeasurement(Model):
     facility: str
     orbit_response: str                         # OrbitResponse file
     dispersion: Optional[str] = None            # Dispersion file
+    bpm_noise: Optional[str] = None             # BpmNoise file
     kick_rad: float
     notes: Dict[str, Any] = Field(default_factory=dict)
 

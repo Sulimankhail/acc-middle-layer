@@ -11,6 +11,12 @@ Jacobian: a stage with ``options.jacobian = "fixed"`` reuses the parameter
 derivatives of a ``LocoJacobian`` (given, checked against the measurement and
 the groups; else computed once at p = 0 for every group) instead of
 recomputing them at each iteration; ``jacobian_out`` saves it for later fits.
+
+Weights: sigma of each response element = sigma of one reading of its BPM /
+(sqrt(2) * the steerer's step) (the difference of two readings). One sigma for
+every BPM (``bpm_sigma``), or measured per BPM and plane (``noise``, a
+BpmNoise, apps.bpm_noise) with a floor of ``noise_floor`` times the plane's
+median, so that a BPM that does not move at all cannot take over the fit.
 """
 from __future__ import annotations
 
@@ -21,11 +27,37 @@ import at
 import numpy as np
 
 from ...core.models import (
-    FitOptions, FitStage, FitStageResult, LocoFitPlan, LocoJacobian, LocoResult, OrbitResponse, ParameterGroup,
+    BpmNoise, FitOptions, FitStage, FitStageResult, LocoFitPlan, LocoJacobian, LocoResult, OrbitResponse,
+    ParameterGroup,
 )
+from .. import bpm_noise
 from ...facility.base import FacilitySetup
 from .fit import Loco
 from .model import GroupModel
+
+
+def row_sigma(response: OrbitResponse, *, bpm_sigma: float, noise: Optional[BpmNoise] = None,
+              noise_file: Optional[str] = None, noise_floor: float = 0.1):
+    """(sigma of one reading per response row, description of the noise model)"""
+    n_rows = 2 * len(response.bpms)
+    if noise is None:
+        return np.full(n_rows, bpm_sigma), {"source": "uniform", "bpm_m": bpm_sigma}
+    if noise.bpms != response.bpms:
+        raise ValueError("BPM noise measured for other BPMs than the response")
+    s = noise.sigma_rows()
+    info = {"source": f"measured per BPM: {noise_file or 'given'}", "n_reads": noise.n_reads,
+            "floor": f"{noise_floor} x the plane's median", **bpm_noise.suspicious(noise)}
+    if not np.any(s > 0):
+        info.update(source=f"uniform (no BPM noise in {noise_file or 'the noise measurement'})", bpm_m=bpm_sigma)
+        return np.full(n_rows, bpm_sigma), info
+    n = len(response.bpms)
+    out = s.copy()
+    for plane, sl in (("x", slice(0, n)), ("y", slice(n, 2 * n))):
+        part = s[sl]
+        med = float(np.median(part[part > 0])) if np.any(part > 0) else bpm_sigma
+        out[sl] = np.maximum(part, noise_floor * med)
+        info[f"median_{plane}_m"] = med
+    return out, info
 
 
 def default_plan(n_iter: int = 6, gains: bool = True) -> LocoFitPlan:
@@ -124,7 +156,8 @@ def fit(response: OrbitResponse, setup: FacilitySetup, ring: at.Lattice, lm, ts,
         bpm_sigma: float = 1e-6, n_iter: int = 6, gains: bool = True, log=print,
         response_file: Optional[str] = None, plan: Optional[LocoFitPlan] = None,
         jacobian: Optional[LocoJacobian] = None, jacobian_file: Optional[str] = None,
-        jacobian_out: Optional[str] = None) -> LocoResult:
+        jacobian_out: Optional[str] = None, noise: Optional[BpmNoise] = None, noise_file: Optional[str] = None,
+        noise_floor: float = 0.1) -> LocoResult:
     """jacobian / jacobian_file: a LocoJacobian for the stages with a fixed
     Jacobian; jacobian_out: save the one computed (or given) there"""
     model = GroupModel(ring, lm, ts, setup, response, groups)
@@ -135,7 +168,14 @@ def fit(response: OrbitResponse, setup: FacilitySetup, ring: at.Lattice, lm, ts,
     if truth is not None:
         check["model_at_truth_vs_measured"] = rel(model.matrix(np.asarray(truth)))
     log(f"model check: {check}")
-    sigma = bpm_sigma / (np.sqrt(2) * steps)[None, :]      # +-step difference of two noisy orbits
+    if noise is None and noise_file:
+        noise = BpmNoise.load(noise_file)
+    rows, sigma_info = row_sigma(response, bpm_sigma=bpm_sigma, noise=noise, noise_file=noise_file,
+                                 noise_floor=noise_floor)
+    sigma = rows[:, None] / (np.sqrt(2) * steps)[None, :]  # +-step difference of two noisy orbits
+    log(f"weights: {sigma_info['source']}" + (f"; suspicious BPMs {sigma_info.get('zero_noise', [])[:5]} "
+                                              f"{sigma_info.get('noisy', [])[:5]}"
+                                              if sigma_info.get("zero_noise") or sigma_info.get("noisy") else ""))
     plan = plan or default_plan(n_iter, gains)
     t0 = time.time()
     source = ""
@@ -167,5 +207,5 @@ def fit(response: OrbitResponse, setup: FacilitySetup, ring: at.Lattice, lm, ts,
         fitted_relative=p.tolist(), truth_relative=None if truth is None else list(map(float, truth)),
         bpm_gain=g.tolist(), steerer_gain=c.tolist(), chi2=chi2,
         lam=[x for st in stages for x in st.lam], n_singular_values=[x for st in stages for x in st.n_singular_values],
-        sigma={"bpm_m": bpm_sigma, "per_column": "bpm / (sqrt(2) step)"}, model_check=check, stages=stages,
+        sigma=dict(sigma_info, per_column="bpm / (sqrt(2) step)"), model_check=check, stages=stages,
         settings={"plan": plan.model_dump(), "fit_seconds": time.time() - t0})

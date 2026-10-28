@@ -9,7 +9,7 @@ orbit response.
 
 | stage | module | in | out (data model) |
 |---|---|---|---|
-| 1. measure | `measure.py` | control system, facility setup | `OrbitResponse` (+ `Dispersion`), `LocoMeasurement`; the `MeasurementRun`s behind them |
+| 1. measure | `measure.py` | control system, facility setup | (`BpmNoise`), `OrbitResponse` (+ `Dispersion`), `LocoMeasurement`; the `MeasurementRun`s behind them |
 | 2. model | `model.py` | facility lattice, Liaison Manager, Translation Service | `OrmModel` (linear response), `SupplyModel` (parameter groups) |
 | 2b. groups | `groups.py` | Liaison Manager, yellow pages | parameter groups: by supply (QuadFit 1), by magnet (QuadFit 5), skew supplies (SkewFit, absolute) |
 | 3. fit | `fit.py`, `run.py` | `OrbitResponse`, groups, model | `LocoResult` (with design / fitted / injected optics at the BPMs) |
@@ -77,6 +77,20 @@ The fit is under the user's control at each step (LOCO review, 9 December
   `examples/fit_plans/gains_then_quadrupoles.json` (gains; quadrupoles with
   gains fixed, ±2 %; everything); `--fit-plan` in the examples.
 
+### Weights: BPM noise per BPM
+
+σ of a response element = σ of one reading of its BPM / (√2 · step of the
+steerer). One σ for every BPM (`bpm_sigma`), or measured per BPM and plane:
+`apps/bpm_noise` reads the orbit N times with nothing changed (`BpmNoise`:
+mean, σ, the readings), LOCO stage 1 does it first if asked
+(`noise_reads`), and the fit weighs each BPM's rows with its σ, floored at
+`noise_floor` (0.1) times the plane's median so that a stuck BPM cannot take
+over. `LocoResult.sigma` lists BPMs with no noise at all (stuck?) and
+those above 5 times the median. A twin's orbit has no noise: the fit then
+falls back to one σ and says so; the in-process sim can add noise per BPM
+(`orbit_noise`) for studies. `--noise-reads`, `--uniform-weights`,
+`--sim-bpm-noise`, `--sim-noisy-bpms` in `examples/loco_closed_loop.py`.
+
 ### Jacobian: compute once, save, reuse
 
 The parameter part of the Jacobian (dM/dp, central differences: two model
@@ -128,7 +142,7 @@ the thin-kick model leaves out.
 
 ## To do
 
-From the LOCO review (`docs/loco_review_minutes_01.pdf`): BPM noise measured per BPM, as weights; inspection plots
+From the LOCO review (`docs/loco_review_minutes_01.pdf`): inspection plots
 (response matrix, Jacobian, correlation of the fit parameters, dispersion
 model vs measured, residuals per BPM / steerer); qualifying the control
 system interface (step 0). Also: BESSY II insertion devices / wavelength
