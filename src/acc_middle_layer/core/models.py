@@ -7,6 +7,7 @@ via the ``*_array`` helpers.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import time
 from pathlib import Path
@@ -24,13 +25,22 @@ class Model(BaseModel):
     model_config = {"extra": "forbid"}
 
     def save(self, path: Union[str, Path]) -> Path:
+        """JSON; gzip compressed if the name ends in .gz"""
         path = Path(path)
-        path.write_text(self.model_dump_json(indent=1))
+        if path.suffix == ".gz":
+            with gzip.open(path, "wt") as fp:
+                fp.write(self.model_dump_json())
+        else:
+            path.write_text(self.model_dump_json(indent=1))
         return path
 
     @classmethod
     def load(cls: Type[M], path: Union[str, Path]) -> M:
-        return cls.model_validate(json.loads(Path(path).read_text()))
+        path = Path(path)
+        if path.suffix == ".gz":
+            with gzip.open(path, "rt") as fp:
+                return cls.model_validate(json.loads(fp.read()))
+        return cls.model_validate(json.loads(path.read_text()))
 
 
 # --- commands and measurement documents ---------------------------------------
@@ -226,6 +236,9 @@ class FitOptions(Model):
     atol: float = 0.0
     sv_cut: float = 1e-9                        # singular values below sv_cut * largest are cut
     jacobian_step: float = 1e-4                 # central difference step on p
+    # recompute: the parameter derivatives by central differences at every iteration;
+    # fixed: computed once (or loaded, LocoJacobian) and reused for every iteration and stage
+    jacobian: str = "recompute"
     bounds: Optional[List[float]] = None        # [lower, upper] for every group parameter
     group_bounds: Dict[str, List[float]] = Field(default_factory=dict)
 
@@ -263,7 +276,61 @@ class FitStageResult(Model):
     n_singular_values: List[int]
     termination: str                            # max_iter | ftol | xtol | no_step_accepted
     at_bound: List[str] = Field(default_factory=list)   # keys of groups that ended on a bound
+    jacobian: str = "recomputed per iteration"  # or where the fixed derivatives came from
     seconds: float = 0.0
+
+
+class LocoJacobian(Model):
+    """The model response and its derivatives by the group parameters, at p
+    (``at``): ``model_response`` = M(p), ``derivatives[k]`` = dM/dp_k by
+    central differences over +-``step``; rows = BPMs (x then y), columns =
+    the steerers of the OrbitResponse it was computed for. May hold more
+    groups than a fit stage uses: a stage takes its columns by group key."""
+
+    facility: str
+    response: Optional[str] = None              # OrbitResponse file
+    bpms: List[str]
+    steerers: List[str]
+    steps: List[float]                          # the response's steerer steps
+    groups: List[ParameterGroup]
+    at: List[float]
+    step: float
+    model_response: List[List[float]]
+    derivatives: List[List[List[float]]]        # [group][row][column]
+    seconds: float = 0.0
+    t: float = Field(default_factory=time.time)
+
+    def keys(self) -> List[str]:
+        return [g.key for g in self.groups]
+
+    def derivative_arrays(self, keys: List[str]) -> np.ndarray:
+        """dM/dp for the groups ``keys``, in that order: (n_keys, rows, columns)"""
+        own = {k: i for i, k in enumerate(self.keys())}
+        missing = [k for k in keys if k not in own]
+        if missing:
+            raise ValueError(f"the Jacobian has no derivatives for {missing[:5]}")
+        d = np.asarray(self.derivatives, float)
+        return d[[own[k] for k in keys]] if keys else d[:0]
+
+    def check_compatible(self, response: "OrbitResponse", groups: List[ParameterGroup], rtol: float = 1e-9):
+        """raise unless the Jacobian belongs to this measurement and these groups (same
+        BPMs, steerers, steps; every group present with the same nominal value)"""
+        problems = []
+        if self.bpms != response.bpms:
+            problems.append("BPMs differ")
+        if self.steerers != response.steerers:
+            problems.append("steerers differ")
+        elif not np.allclose(self.steps, response.steps, rtol=rtol, atol=0):
+            problems.append("steerer steps differ")
+        own = {g.key: g for g in self.groups}
+        for g in groups:
+            j = own.get(g.key)
+            if j is None:
+                problems.append(f"no group {g.key}")
+            elif not np.isclose(j.nominal, g.nominal, rtol=rtol, atol=1e-12) or j.mode != g.mode or j.scale != g.scale:
+                problems.append(f"group {g.key}: nominal {j.nominal} / {j.mode} vs {g.nominal} / {g.mode}")
+        if problems:
+            raise ValueError("Jacobian does not match: " + "; ".join(problems[:8]))
 
 
 class LocoResult(Model):

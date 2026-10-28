@@ -77,9 +77,24 @@ The fit is under the user's control at each step (LOCO review, 9 December
   `examples/fit_plans/gains_then_quadrupoles.json` (gains; quadrupoles with
   gains fixed, ±2 %; everything); `--fit-plan` in the examples.
 
+### Jacobian: compute once, save, reuse
+
+The parameter part of the Jacobian (dM/dp, central differences: two model
+responses per group) is most of the fit time. `LocoJacobian` holds the model
+response M(p) and dM/dp for every group at p (`compute_jacobian`), with the
+BPMs, steerers, steps and groups (nominal values) it was computed for; saved
+as JSON or `.json.gz`. A stage with `FitOptions.jacobian = "fixed"` reuses
+it for every iteration (χ² is still evaluated with the full model); it may
+hold more groups than the stage fits, the stage takes its columns by key.
+Loading checks it against the measurement and the groups (BPMs, steerers,
+steps, nominal values) and refuses a mismatch. `--jacobian-out` /
+`--jacobian-in` in the examples; `examples/fit_plans/fixed_jacobian.json`.
+Default (`"recompute"`): finite differences at every iteration, as before.
+
 `LocoResult.stages` records per stage the groups fitted, the switches, the
 options, χ² / λ / singular values per iteration, why it stopped (`max_iter`,
-`ftol`, `xtol`, `no_step_accepted`) and the groups that ended on a bound;
+`ftol`, `xtol`, `no_step_accepted`), the groups that ended on a bound and
+where its Jacobian came from;
 `chi2` / `lam` of the result run over all stages. Without a plan: one stage,
 all groups, both gains, `--iter` iterations (as before).
 
@@ -113,9 +128,7 @@ the thin-kick model leaves out.
 
 ## To do
 
-From the LOCO review (`docs/loco_review_minutes_01.pdf`): save / load the
-Jacobian and the model response (and a Jacobian over more parameters than
-one stage fits); BPM noise measured per BPM, as weights; inspection plots
+From the LOCO review (`docs/loco_review_minutes_01.pdf`): BPM noise measured per BPM, as weights; inspection plots
 (response matrix, Jacobian, correlation of the fit parameters, dispersion
 model vs measured, residuals per BPM / steerer); qualifying the control
 system interface (step 0). Also: BESSY II insertion devices / wavelength

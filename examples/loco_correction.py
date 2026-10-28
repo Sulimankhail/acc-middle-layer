@@ -48,6 +48,9 @@ def parse_args():
     p.add_argument("--no-nominal", action="store_true", help="skip the measurement before the errors")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--iter", type=int, default=6)
+    p.add_argument("--jacobian-in", default=None,
+                   help="LocoJacobian (.json / .json.gz) for the stages with a fixed Jacobian")
+    p.add_argument("--jacobian-out", default=None, help="save the LocoJacobian (.json / .json.gz)")
     p.add_argument("--fit-plan", default=None,
                    help="LocoFitPlan JSON (fit stages, gains, options; e.g. examples/fit_plans/); default: one stage, all groups, --iter iterations")
     p.add_argument("--out", default=None)
@@ -107,7 +110,8 @@ class Session:
         resp = OrbitResponse.load(m.orbit_response)
         plan = LocoFitPlan.load(self.a.fit_plan) if self.a.fit_plan else None
         r = loco_run.fit(resp, self.setup, self.ring, self.lm, self.ts, groups=self.specs, truth=truth,
-                         n_iter=self.a.iter, plan=plan, response_file=m.orbit_response)
+                         n_iter=self.a.iter, plan=plan, response_file=m.orbit_response,
+                         jacobian_file=self.a.jacobian_in, jacobian_out=self.a.jacobian_out)
         path = r.save(self.out / label / "loco_result.json")
         d = r.fit_minus_truth()
         bb = r.fitted_optics.array("beta_x") / r.design_optics.array("beta_x") - 1

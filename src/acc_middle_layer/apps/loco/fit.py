@@ -50,8 +50,12 @@ class Loco:
 
     def __init__(self, model_fn: Callable[[np.ndarray], np.ndarray], m_meas: np.ndarray,
                  sigma: float | np.ndarray = 1.0, fit_bpm_gain=True, fit_steerer_gain=True,
-                 n_steerers: int | None = None, dp: float = 1e-4, sv_cut: float = 1e-9):
+                 n_steerers: int | None = None, dp: float = 1e-4, sv_cut: float = 1e-9,
+                 param_derivatives: Optional[np.ndarray] = None):
+        """param_derivatives: dM/dp (n_p, rows, columns), fixed; None: central
+        differences of model_fn at every iteration"""
         self.model_fn = model_fn
+        self.param_derivatives = None if param_derivatives is None else np.asarray(param_derivatives, float)
         self.m_meas = np.asarray(m_meas)
         self.sigma = sigma
         self.fit_bpm_gain, self.fit_steerer_gain = fit_bpm_gain, fit_steerer_gain
@@ -78,9 +82,12 @@ class Loco:
         cc[:self.n_st] = c
         cols = []
         for k in range(p.size):
-            dp = np.zeros_like(p)
-            dp[k] = self.dp
-            dm = (self.model_fn(p + dp) - self.model_fn(p - dp)) / (2 * self.dp)
+            if self.param_derivatives is not None:
+                dm = self.param_derivatives[k]
+            else:
+                dp = np.zeros_like(p)
+                dp[k] = self.dp
+                dm = (self.model_fn(p + dp) - self.model_fn(p - dp)) / (2 * self.dp)
             cols.append((g[:, None] * dm * cc[None, :] / self.sigma).ravel())
         if self.fit_bpm_gain:
             for i in range(self.n_rows):
