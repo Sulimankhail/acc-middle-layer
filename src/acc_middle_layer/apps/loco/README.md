@@ -14,7 +14,8 @@ orbit response.
 | 2b. groups | `groups.py` | Liaison Manager, yellow pages | parameter groups: by supply (QuadFit 1), by magnet (QuadFit 5), skew supplies (SkewFit, absolute) |
 | 3. fit | `fit.py`, `run.py` | `OrbitResponse`, groups, model | `LocoResult` (with design / fitted / injected optics at the BPMs) |
 | 4. correct | `correct.py` | `LocoResult`, control system | `Correction` (every group before / after) |
-| plots | `plots.py` | `LocoCampaign`, `LocoResult` | β-beat per state, fitted vs injected, χ² |
+| 3b. inspect | `diagnostics.py` | `LocoResult`, `OrbitResponse` (+ `Dispersion`, `LocoJacobian`) | `LocoDiagnostics`: residuals per BPM / steerer, outliers, parameter errors, correlation, sensitivity, dispersion |
+| plots | `plots.py` | `LocoCampaign`, `LocoResult`, `LocoDiagnostics` | β-beat per state, fitted vs injected, χ²; response maps and 3D, Jacobian sensitivity, correlation, residuals, parameters ± errors, dispersion |
 
 Fitting never changes the machine; applying a fit is the separate stage 4.
 `examples/loco_correction.py` runs nominal → errors → corrected and writes a
@@ -91,6 +92,25 @@ falls back to one σ and says so; the in-process sim can add noise per BPM
 (`orbit_noise`) for studies. `--noise-reads`, `--uniform-weights`,
 `--sim-bpm-noise`, `--sim-noisy-bpms` in `examples/loco_closed_loop.py`.
 
+### Inspecting a fit
+
+`diagnostics.from_result` (or `--diagnostics` in `examples/loco_closed_loop.py`,
+or `examples/loco_diagnostics.py` for a saved result) writes a
+`LocoDiagnostics` and its plots (`plots.diagnostics`):
+
+* residuals per BPM (each plane) and per steerer, in σ of the fit's weights
+  and in m; those above `outlier_factor` (3) times the median are listed --
+  a BPM reading nonsense, a steerer with a wrong calibration;
+* parameter errors from (JᵀJ)⁻¹ at the fitted point (the same weights and
+  gains as the fit; the degenerate BPM × steerer gain product cut), with the
+  scale √(χ²/(N − n_free)): about 1 when the weights describe the noise,
+  above when the model misses something (an insertion device, a wavelength
+  shifter) or the weights are too small; the correlation of the fit
+  parameters and its strongest pairs;
+* the sensitivity of each BPM to each group (rms over the steerers of
+  dM/dp), the measured and the fitted response (maps and 3D), the dispersion
+  measured vs the model at design and with the fit.
+
 ### Jacobian: compute once, save, reuse
 
 The parameter part of the Jacobian (dM/dp, central differences: two model
@@ -142,10 +162,8 @@ the thin-kick model leaves out.
 
 ## To do
 
-From the LOCO review (`docs/loco_review_minutes_01.pdf`): inspection plots
-(response matrix, Jacobian, correlation of the fit parameters, dispersion
-model vs measured, residuals per BPM / steerer); qualifying the control
-system interface (step 0). Also: BESSY II insertion devices / wavelength
+From the LOCO review (`docs/loco_review_minutes_01.pdf`): qualifying the
+control system interface (step 0); other observables (phase advance). Also: BESSY II insertion devices / wavelength
 shifters as groups, dispersion column in the fit (weighted, one χ²), BPM
-coupling, error bars σ²(JᵀJ)⁻¹, kick inside thick host magnets (exact
-transfer through the element).
+coupling, kick inside thick host magnets (exact transfer through the
+element).

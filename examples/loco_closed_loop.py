@@ -57,6 +57,8 @@ def parse_args():
     p.add_argument("--uniform-weights", action="store_true", help="one sigma for every BPM even with --noise-reads")
     p.add_argument("--sim-bpm-noise", type=float, default=0.0, help="sim only: BPM noise sigma, m")
     p.add_argument("--sim-noisy-bpms", type=int, default=0, help="sim only: that many BPMs 30 times noisier")
+    p.add_argument("--diagnostics", action="store_true",
+                   help="after the fit: LocoDiagnostics (residuals, outliers, errors, correlation, dispersion) + plots")
     p.add_argument("--fit-plan", default=None,
                    help="LocoFitPlan JSON (fit stages, gains, options; e.g. examples/fit_plans/); default: one stage, all groups, --iter iterations")
     p.add_argument("--out", default=None, help="default results/<facility>/loco_<control>")
@@ -121,7 +123,10 @@ async def measure(a):
           f"relative rms {err[[g.get('mode') != 'absolute' for g in specs]].std():.2e}", flush=True)
 
     # 2. LOCO stage 1: measure
-    m = await loco_measure(cs, setup, ts, idx, out, kick=a.kick, rf_step=a.rf_step or None, noise_reads=a.noise_reads,
+    from acc_middle_layer.apps.loco.diagnostics import HZ
+
+    rf_step = a.rf_step / HZ[setup.rf_unit or "Hz"] if a.rf_step else None     # --rf-step is in Hz
+    m = await loco_measure(cs, setup, ts, idx, out, kick=a.kick, rf_step=rf_step, noise_reads=a.noise_reads,
                            notes=dict(injected={g["device"]: e for g, e in zip(specs, err.tolist())},
                                       groups=a.groups, skew=a.skew, seed=a.seed))
     await cs.close()
@@ -141,12 +146,27 @@ def main(a):
                           noise_file=None if a.uniform_weights else m.bpm_noise,
                           bpm_sigma=a.sim_bpm_noise or 1e-6,
                           response_file=m.orbit_response)
-    result.save(Path(a.out) / "loco_result.json")
+    result_file = result.save(Path(a.out) / "loco_result.json")
     d = result.fit_minus_truth()
     for kind in sorted({g.kind for g in result.groups}):
         k = np.array([g.kind == kind for g in result.groups])
         print(f"4. {kind:6s} ({k.sum()}): fitted - injected rms {d[k].std():.2e}, max {np.abs(d[k]).max():.2e} "
               f"(injected rms {err[k].std():.2e})")
+    if a.diagnostics:
+        from acc_middle_layer.apps.loco import diagnostics, plots
+        from acc_middle_layer.core.models import Dispersion, LocoJacobian
+
+        disp = Dispersion.load(m.dispersion) if m.dispersion else None
+        jac = LocoJacobian.load(a.jacobian_in) if a.jacobian_in else None
+        d = diagnostics.from_result(result, resp, setup, ring, lm, ts, dispersion=disp, jacobian=jac,
+                                    result_file=str(result_file), response_file=m.orbit_response)
+        d.save(Path(a.out) / "loco_diagnostics.json")
+        print(f"5. diagnostics: chi2/N {d.chi2_per_n:.3g}, error scale {d.error_scale:.3g}, "
+              f"outliers {d.outlier_bpms[:6]} {d.outlier_steerers[:6]}; strongest correlation "
+              f"{d.strongest_correlations[0].a} / {d.strongest_correlations[0].b} {d.strongest_correlations[0].rho:+.2f}")
+        for f in plots.diagnostics(result, resp, d, Path(a.out) / "plots"):
+            print(f"   {f}")
+
 
 
 if __name__ == "__main__":

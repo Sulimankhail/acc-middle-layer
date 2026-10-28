@@ -81,7 +81,10 @@ def setup(control_system: str = "epics", lattice_file: Optional[str] = None,
         orbit_device="beam:orbit", orbit_properties={"x": "x", "y": "y"},
         bpms=bpms, bpm_elements=bpms, steerers=steerers, quadrupole_supplies=quads,
         quadrupole_families=["quadrupoles"],
-        rf_device=MASTER_CLOCK, rf_property="freq", rf_unit="Hz",
+        # the master clock in kHz: the twin's PV (MCLKHX251C:freq, EGU kHz) or, in-process, the
+        # Liaison Manager's device (master_clock:frequency, kHz = 1e-3 Hz of the cavities)
+        rf_device=MASTER_CLOCK if control_system == "epics" else "master_clock",
+        rf_property="freq" if control_system == "epics" else "frequency", rf_unit="kHz",
         tune_device="TUNEZR:flq", tune_properties={"x": "rdH", "y": "rdV"},
         tune_knobs={f: _quad_supplies(lm, [m for m in yp.get("quadrupoles") if m.startswith(f)])
                     for f in TUNE_FAMILIES},

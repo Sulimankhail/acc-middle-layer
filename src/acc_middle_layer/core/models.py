@@ -383,6 +383,62 @@ class LocoResult(Model):
         return np.asarray(self.fitted_relative) - np.asarray(self.truth_relative)
 
 
+class DispersionComparison(Model):
+    """Dispersion at the BPMs, orbit change per Hz of RF: measured, and of the
+    model at design and with the fit (through the fitted BPM gains)."""
+
+    bpms: List[str]
+    measured: List[float]                       # rows: BPMs x then y
+    design: List[float]
+    fitted: List[float]
+
+
+class Correlation(Model):
+    a: str
+    b: str
+    rho: float
+
+
+class LocoDiagnostics(Model):
+    """What a LOCO fit looks like, for the user to judge it (LOCO review,
+    data inspection): residuals per BPM and steerer (in sigma of the fit's
+    weights and in m), devices that stand out, parameter errors and the
+    correlation of the fit parameters from (J^T J)^-1 at the fitted point,
+    the sensitivity of each BPM to each group, the dispersion.
+
+    ``parameter_error``: from the weights as given; ``error_scale`` =
+    sqrt(chi2 / (N - n_free)) -- above 1 the weights underestimate the noise
+    (or the model misses something), ``parameter_error_scaled`` includes it."""
+
+    facility: str
+    result: Optional[str] = None                # LocoResult file
+    response: Optional[str] = None              # OrbitResponse file
+    bpms: List[str]
+    steerers: List[str]
+    groups: List[str]                           # group keys
+    n_data: int
+    n_free: int                                 # parameters + gains, minus the singular values cut
+    chi2_per_n: float
+    error_scale: float
+    fitted_response: List[List[float]]          # G M(p) C, rows: BPMs x then y
+    residual_rms_bpm: List[float]               # per row, over steerers, in sigma
+    residual_rms_bpm_m: List[float]             # per row, m per steerer unit
+    residual_rms_steerer: List[float]           # per steerer, over rows, in sigma
+    outlier_bpms: List[str]                     # name:plane, residual rms > outlier_factor x median
+    outlier_steerers: List[str]
+    outlier_factor: float
+    parameter_error: List[float]                # per group, as p
+    parameter_error_scaled: List[float]
+    bpm_gain_error: List[float] = Field(default_factory=list)
+    steerer_gain_error: List[float] = Field(default_factory=list)
+    correlation: List[List[float]]              # groups x groups
+    strongest_correlations: List[Correlation]
+    sensitivity: List[List[float]]              # [row][group]: rms over steerers of dM/dp, m per steerer unit
+    jacobian: str = ""                          # where the parameter derivatives came from
+    dispersion: Optional[DispersionComparison] = None
+    t: float = Field(default_factory=time.time)
+
+
 # --- tune correction ----------------------------------------------------------------
 
 class TuneKnob(Model):

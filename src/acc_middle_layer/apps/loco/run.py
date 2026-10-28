@@ -207,5 +207,6 @@ def fit(response: OrbitResponse, setup: FacilitySetup, ring: at.Lattice, lm, ts,
         fitted_relative=p.tolist(), truth_relative=None if truth is None else list(map(float, truth)),
         bpm_gain=g.tolist(), steerer_gain=c.tolist(), chi2=chi2,
         lam=[x for st in stages for x in st.lam], n_singular_values=[x for st in stages for x in st.n_singular_values],
-        sigma=dict(sigma_info, per_column="bpm / (sqrt(2) step)"), model_check=check, stages=stages,
+        sigma=dict(sigma_info, per_column="bpm / (sqrt(2) step)", rows_m=rows.tolist()), model_check=check,
+        stages=stages,
         settings={"plan": plan.model_dump(), "fit_seconds": time.time() - t0})
