@@ -1,6 +1,12 @@
 """LOCO stage 3: fit -- the parameter groups of groups.py (by supply, by
 magnet, skew), the response model of model.GroupModel, the LM of fit.Loco;
-the result as a LocoResult. Offline: call it outside an event loop."""
+the result as a LocoResult. Offline: call it outside an event loop.
+
+A fit plan (``LocoFitPlan``) is a sequence of fits (``FitStage``), each with
+its own groups, BPM / steerer gain switches and options (``FitOptions``);
+each starts from the parameters and gains the one before ended with. Without
+a plan: one stage, every group, both gains (``gains``), ``n_iter`` iterations.
+"""
 from __future__ import annotations
 
 import time
@@ -9,16 +15,80 @@ from typing import List, Optional, Sequence
 import at
 import numpy as np
 
-from ...core.models import LocoResult, OrbitResponse
+from ...core.models import FitOptions, FitStage, FitStageResult, LocoFitPlan, LocoResult, OrbitResponse, ParameterGroup
 from ...facility.base import FacilitySetup
 from .fit import Loco
 from .model import GroupModel
 
 
+def default_plan(n_iter: int = 6, gains: bool = True) -> LocoFitPlan:
+    return LocoFitPlan(stages=[FitStage(name="all", bpm_gain=gains, steerer_gain=gains,
+                                        options=FitOptions(max_iter=n_iter))])
+
+
+def stage_groups(stage: FitStage, groups: Sequence[ParameterGroup]) -> List[int]:
+    """indices of the groups a stage fits"""
+    keys = [g.key for g in groups]
+    if stage.groups is not None:
+        unknown = sorted(set(stage.groups) - set(keys))
+        if unknown:
+            raise ValueError(f"stage {stage.name!r}: unknown groups {unknown[:5]}")
+        chosen = set(stage.groups)
+        idx = [k for k, key in enumerate(keys) if key in chosen]
+    else:
+        idx = list(range(len(groups)))
+    if stage.kinds is not None:
+        idx = [k for k in idx if groups[k].kind in stage.kinds]
+    return idx
+
+
+def stage_bounds(stage: FitStage, groups: Sequence[ParameterGroup], idx: Sequence[int]):
+    o = stage.options
+    if o.bounds is None and not o.group_bounds:
+        return None
+    unknown = sorted(set(o.group_bounds) - {g.key for g in groups})
+    if unknown:
+        raise ValueError(f"stage {stage.name!r}: bounds for unknown groups {unknown[:5]}")
+    default = o.bounds or [-np.inf, np.inf]
+    return [o.group_bounds.get(groups[k].key, default) for k in idx]
+
+
+def run_plan(model_fn, M, sigma, groups: Sequence[ParameterGroup], plan: LocoFitPlan, log=print):
+    """(p, BPM gains, steerer gains, [FitStageResult]) after the plan's stages"""
+    n_rows, n_cols = M.shape
+    p = np.zeros(len(groups))
+    g, c = np.ones(n_rows), np.ones(n_cols)
+    results = []
+    for stage in plan.stages:
+        idx = stage_groups(stage, groups)
+        if not idx and not (stage.bpm_gain or stage.steerer_gain):
+            raise ValueError(f"stage {stage.name!r} fits nothing")
+        log(f"stage {stage.name}: {len(idx)} groups, BPM gains {'on' if stage.bpm_gain else 'off'}, "
+            f"steerer gains {'on' if stage.steerer_gain else 'off'}")
+        base = p.copy()
+
+        def sub_model(q, base=base, idx=idx):
+            full = base.copy()
+            full[idx] = q
+            return model_fn(full)
+
+        loco = Loco(sub_model, M, sigma=sigma, fit_bpm_gain=stage.bpm_gain, fit_steerer_gain=stage.steerer_gain)
+        t0 = time.time()
+        r = loco.fit(p[idx], stage.options, g0=g, c0=c, bounds=stage_bounds(stage, groups, idx), log=log)
+        p[idx] = r.params
+        g, c = r.bpm_gain, r.steerer_gain
+        results.append(FitStageResult(
+            name=stage.name, groups=[groups[k].key for k in idx], bpm_gain=stage.bpm_gain,
+            steerer_gain=stage.steerer_gain, options=stage.options, chi2=r.chi2, lam=r.lam,
+            n_singular_values=r.n_sv, termination=r.termination,
+            at_bound=[groups[idx[k]].key for k in r.at_bound], seconds=time.time() - t0))
+    return p, g, c, results
+
+
 def fit(response: OrbitResponse, setup: FacilitySetup, ring: at.Lattice, lm, ts, *,
         groups: Sequence[dict], truth: Optional[Sequence[float]] = None,
         bpm_sigma: float = 1e-6, n_iter: int = 6, gains: bool = True, log=print,
-        response_file: Optional[str] = None) -> LocoResult:
+        response_file: Optional[str] = None, plan: Optional[LocoFitPlan] = None) -> LocoResult:
     model = GroupModel(ring, lm, ts, setup, response, groups)
     M = response.matrix_array()
     steps = np.asarray(response.steps)
@@ -28,15 +98,18 @@ def fit(response: OrbitResponse, setup: FacilitySetup, ring: at.Lattice, lm, ts,
         check["model_at_truth_vs_measured"] = rel(model.matrix(np.asarray(truth)))
     log(f"model check: {check}")
     sigma = bpm_sigma / (np.sqrt(2) * steps)[None, :]      # +-step difference of two noisy orbits
-    loco = Loco(model.matrix, M, sigma=sigma, fit_bpm_gain=gains, fit_steerer_gain=gains)
+    plan = plan or default_plan(n_iter, gains)
     t0 = time.time()
-    r = loco.fit(np.zeros(len(groups)), n_iter=n_iter, log=log)
+    p, g, c, stages = run_plan(model.matrix, M, sigma, model.groups, plan, log=log)
     zeros = np.zeros(len(groups))
-    optics = dict(design_optics=model.optics(zeros), fitted_optics=model.optics(r.params),
+    optics = dict(design_optics=model.optics(zeros), fitted_optics=model.optics(p),
                   truth_optics=None if truth is None else model.optics(np.asarray(truth, float)))
+    # chi2 / lam / singular values over all stages: the first stage's start, then every iteration
+    chi2 = stages[0].chi2[:1] + [x for st in stages for x in st.chi2[1:]]
     return LocoResult(**optics,
         facility=setup.name, response=response_file, groups=model.groups,
-        fitted_relative=r.params.tolist(), truth_relative=None if truth is None else list(map(float, truth)),
-        bpm_gain=r.bpm_gain.tolist(), steerer_gain=r.steerer_gain.tolist(), chi2=r.chi2, lam=r.lam,
-        n_singular_values=r.n_sv, sigma={"bpm_m": bpm_sigma, "per_column": "bpm / (sqrt(2) step)"},
-        model_check=check, settings={"n_iter": n_iter, "gains": gains, "fit_seconds": time.time() - t0})
+        fitted_relative=p.tolist(), truth_relative=None if truth is None else list(map(float, truth)),
+        bpm_gain=g.tolist(), steerer_gain=c.tolist(), chi2=chi2,
+        lam=[x for st in stages for x in st.lam], n_singular_values=[x for st in stages for x in st.n_singular_values],
+        sigma={"bpm_m": bpm_sigma, "per_column": "bpm / (sqrt(2) step)"}, model_check=check, stages=stages,
+        settings={"plan": plan.model_dump(), "fit_seconds": time.time() - t0})

@@ -57,6 +57,32 @@ degenerate). The same χ² decides the step and its acceptance -- MML's
 unweighted χ², which stalls by-supply fits (see dt4acc_agent
 `scripts/mml_oracle/LOCO.md`).
 
+### Fit options and stages
+
+The fit is under the user's control at each step (LOCO review, 9 December
+2025, `docs/loco_review_minutes_01.pdf`):
+
+* `FitOptions`: `max_iter`; Levenberg–Marquardt `lam0`, `lam_up`,
+  `lam_down`, `lam_max`; stop when an accepted step lowers χ² by less than
+  `ftol` (relative) or when every step component is within
+  `atol + rtol·|x|`; `sv_cut`; `jacobian_step`; `bounds` on the group
+  parameters (all groups, or per group in `group_bounds` by key
+  `device:property`), applied by projecting each trial step.
+* `FitStage`: which groups (`groups` by key, or `kinds`: supply, magnet,
+  skew; `groups: []` fits gains only), BPM gains and steerer gains switched
+  separately, its `FitOptions`. Groups and gains not fitted keep their
+  current values.
+* `LocoFitPlan`: stages one after the other, each starting from the
+  parameters and gains the one before ended with; JSON, e.g.
+  `examples/fit_plans/gains_then_quadrupoles.json` (gains; quadrupoles with
+  gains fixed, ±2 %; everything); `--fit-plan` in the examples.
+
+`LocoResult.stages` records per stage the groups fitted, the switches, the
+options, χ² / λ / singular values per iteration, why it stopped (`max_iter`,
+`ftol`, `xtol`, `no_step_accepted`) and the groups that ended on a bound;
+`chi2` / `lam` of the result run over all stages. Without a plan: one stage,
+all groups, both gains, `--iter` iterations (as before).
+
 ## Results so far (by supply, closed loop)
 
 | facility | where | steerers | groups | model check at truth | fitted − injected (rms) |
@@ -87,7 +113,12 @@ the thin-kick model leaves out.
 
 ## To do
 
-BESSY II insertion devices / wavelength shifters as groups, dispersion
-column in the fit (weighted, one χ²), BPM coupling, constraints for
-degenerate groups, error bars σ²(JᵀJ)⁻¹, kick inside thick host magnets
-(exact transfer through the element).
+From the LOCO review (`docs/loco_review_minutes_01.pdf`): save / load the
+Jacobian and the model response (and a Jacobian over more parameters than
+one stage fits); BPM noise measured per BPM, as weights; inspection plots
+(response matrix, Jacobian, correlation of the fit parameters, dispersion
+model vs measured, residuals per BPM / steerer); qualifying the control
+system interface (step 0). Also: BESSY II insertion devices / wavelength
+shifters as groups, dispersion column in the fit (weighted, one χ²), BPM
+coupling, error bars σ²(JᵀJ)⁻¹, kick inside thick host magnets (exact
+transfer through the element).

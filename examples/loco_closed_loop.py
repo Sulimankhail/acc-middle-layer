@@ -30,7 +30,7 @@ import importlib
 from acc_middle_layer.apps.loco import groups as loco_groups
 from acc_middle_layer.apps.loco import run as loco_run
 from acc_middle_layer.apps.loco.measure import measure as loco_measure
-from acc_middle_layer.core.models import OrbitResponse
+from acc_middle_layer.core.models import LocoFitPlan, OrbitResponse
 from acc_middle_layer.facility.base import bpm_index
 
 
@@ -49,6 +49,8 @@ def parse_args():
     p.add_argument("--skew-error", type=float, default=0.5, help="rms error on the skew supplies, A")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--iter", type=int, default=6)
+    p.add_argument("--fit-plan", default=None,
+                   help="LocoFitPlan JSON (fit stages, gains, options; e.g. examples/fit_plans/); default: one stage, all groups, --iter iterations")
     p.add_argument("--out", default=None, help="default results/<facility>/loco_<control>")
     return p.parse_args()
 
@@ -116,7 +118,8 @@ def main(a):
     # 3. LOCO stage 3: fit the groups (offline: needs no control system)
     _, lm, ts = facility(a).managers()
     resp = OrbitResponse.load(m.orbit_response)
-    result = loco_run.fit(resp, setup, ring, lm, ts, groups=specs, truth=err, n_iter=a.iter,
+    plan = LocoFitPlan.load(a.fit_plan) if a.fit_plan else None
+    result = loco_run.fit(resp, setup, ring, lm, ts, groups=specs, truth=err, n_iter=a.iter, plan=plan,
                           response_file=m.orbit_response)
     result.save(Path(a.out) / "loco_result.json")
     d = result.fit_minus_truth()

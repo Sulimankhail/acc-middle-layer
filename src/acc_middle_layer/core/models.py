@@ -175,6 +175,11 @@ class ParameterGroup(Model):
     def value(self, p: float) -> float:
         return self.nominal * (1 + p) if self.mode == "relative" else self.nominal + p * self.scale
 
+    @property
+    def key(self) -> str:
+        """how fit stages and bounds refer to the group"""
+        return f"{self.device}:{self.property}"
+
 
 class OpticsAtBpms(Model):
     """Linear optics of a lattice model at the BPMs."""
@@ -200,6 +205,67 @@ class LocoMeasurement(Model):
     notes: Dict[str, Any] = Field(default_factory=dict)
 
 
+class FitOptions(Model):
+    """Options of one Levenberg-Marquardt fit (LOCO stage 3).
+
+    Stops after ``max_iter`` iterations, when no step lowers chi2, when an
+    accepted step lowers chi2 by less than ``ftol`` (relative), or when every
+    component of an accepted step is within ``atol + rtol * |x|`` (0: off).
+    ``bounds`` limit the group parameters p (each group's own convention:
+    relative or absolute, see ParameterGroup), for all groups or per group
+    key ``device:property`` (``group_bounds``, taking precedence); a step
+    is projected onto them."""
+
+    max_iter: int = 6
+    lam0: float = 1e-3                          # starting Levenberg-Marquardt lambda
+    lam_up: float = 10.0                        # lambda factor after a rejected step
+    lam_down: float = 10.0                      # lambda divisor after an accepted step
+    lam_max: float = 1e12                       # give up the iteration beyond
+    ftol: float = 0.0
+    rtol: float = 0.0
+    atol: float = 0.0
+    sv_cut: float = 1e-9                        # singular values below sv_cut * largest are cut
+    jacobian_step: float = 1e-4                 # central difference step on p
+    bounds: Optional[List[float]] = None        # [lower, upper] for every group parameter
+    group_bounds: Dict[str, List[float]] = Field(default_factory=dict)
+
+
+class FitStage(Model):
+    """One fit of a LOCO plan: which parameters it fits, with which options.
+
+    Groups by key ``device:property`` (``groups``) or by kind (``kinds``:
+    supply, magnet, skew); neither: all groups. Groups not fitted keep their
+    current values, as do the gains that are switched off."""
+
+    name: str
+    groups: Optional[List[str]] = None
+    kinds: Optional[List[str]] = None
+    bpm_gain: bool = True
+    steerer_gain: bool = True
+    options: FitOptions = Field(default_factory=FitOptions)
+
+
+class LocoFitPlan(Model):
+    """The fits of LOCO stage 3, one after the other: each stage starts from
+    the parameters and gains the previous one ended with."""
+
+    stages: List[FitStage]
+
+
+class FitStageResult(Model):
+    name: str
+    groups: List[str]                           # keys of the groups fitted
+    bpm_gain: bool
+    steerer_gain: bool
+    options: FitOptions
+    chi2: List[float]                           # start, then per iteration (chi2 / N)
+    lam: List[float]
+    n_singular_values: List[int]
+    termination: str                            # max_iter | ftol | xtol | no_step_accepted
+    at_bound: List[str] = Field(default_factory=list)   # keys of groups that ended on a bound
+    seconds: float = 0.0
+
+
 class LocoResult(Model):
     facility: str
     response: Optional[str] = None              # OrbitResponse file
@@ -216,6 +282,7 @@ class LocoResult(Model):
     design_optics: Optional[OpticsAtBpms] = None    # model with all groups at nominal
     fitted_optics: Optional[OpticsAtBpms] = None    # model with the fitted groups
     truth_optics: Optional[OpticsAtBpms] = None     # closed-loop tests: model with the injected errors
+    stages: List[FitStageResult] = Field(default_factory=list)  # the plan's fits; chi2 / lam above: all of them
     settings: Dict[str, Any] = Field(default_factory=dict)
 
     def fit_minus_truth(self) -> Optional[np.ndarray]:

@@ -28,7 +28,7 @@ from acc_middle_layer.apps.loco import correct as loco_correct
 from acc_middle_layer.apps.loco import groups as loco_groups
 from acc_middle_layer.apps.loco import run as loco_run
 from acc_middle_layer.apps.loco.measure import measure as loco_measure
-from acc_middle_layer.core.models import LocoCampaign, LocoResult, LocoState, OrbitResponse
+from acc_middle_layer.core.models import LocoCampaign, LocoFitPlan, LocoResult, LocoState, OrbitResponse
 from acc_middle_layer.facility.base import bpm_index
 
 
@@ -48,6 +48,8 @@ def parse_args():
     p.add_argument("--no-nominal", action="store_true", help="skip the measurement before the errors")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--iter", type=int, default=6)
+    p.add_argument("--fit-plan", default=None,
+                   help="LocoFitPlan JSON (fit stages, gains, options; e.g. examples/fit_plans/); default: one stage, all groups, --iter iterations")
     p.add_argument("--out", default=None)
     return p.parse_args()
 
@@ -103,8 +105,9 @@ class Session:
 
     def fit_state(self, label, m, truth):
         resp = OrbitResponse.load(m.orbit_response)
+        plan = LocoFitPlan.load(self.a.fit_plan) if self.a.fit_plan else None
         r = loco_run.fit(resp, self.setup, self.ring, self.lm, self.ts, groups=self.specs, truth=truth,
-                         n_iter=self.a.iter, response_file=m.orbit_response)
+                         n_iter=self.a.iter, plan=plan, response_file=m.orbit_response)
         path = r.save(self.out / label / "loco_result.json")
         d = r.fit_minus_truth()
         bb = r.fitted_optics.array("beta_x") / r.design_optics.array("beta_x") - 1

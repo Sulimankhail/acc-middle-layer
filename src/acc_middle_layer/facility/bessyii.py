@@ -31,9 +31,12 @@ TUNE_FAMILIES = ("Q3", "Q4")             # MML's "Tune Corrector" families
 
 @functools.lru_cache(maxsize=1)
 def managers():
+    """(yellow pages, Liaison Manager, Translation Service) of the BESSY II twin
+    (dt4acc's load_managers also returns its PV collection, not needed here)"""
     from dt4acc.custom_facility.bessyii.liasion_translator_setup import load_managers
 
-    return load_managers()
+    yp, lm, ts, *_ = load_managers()
+    return yp, lm, ts
 
 
 def device_database(path: Optional[str] = None) -> list:
