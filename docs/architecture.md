@@ -7,6 +7,150 @@ Digital Twins*, EuroPLoP 2025, LNCS 16493, pp. 94–114
 machine and its dt4acc twin; only the control-system layer and the facility
 data differ.
 
+## Overview
+
+```mermaid
+flowchart TB
+    subgraph APPS["apps"]
+        direction TB
+        subgraph SMALL["small apps: one data model each"]
+            RESP["response<br/>(actuator response)"]
+            SR["steerer_response<br/>→ OrbitResponse"]
+            RF["rf_response<br/>→ Dispersion"]
+            NOISE["bpm_noise<br/>→ BpmNoise"]
+            QUAL["qualify<br/>→ Qualification"]
+            TUNE["tune<br/>→ TuneResponse, TuneCorrection"]
+        end
+        subgraph LOCO["loco"]
+            LM["measure"]
+            LG["groups<br/>(by supply, by magnet, skew)"]
+            LMOD["model<br/>(GroupModel, OrmModel)"]
+            LFIT["fit + run<br/>(LM, stages, Jacobian)"]
+            LDIAG["diagnostics"]
+            LCOR["correct"]
+            LPLOT["plots"]
+        end
+        RESP --> SR
+        RESP --> RF
+        SR --> LM
+        RF --> LM
+        NOISE --> LM
+    end
+
+    subgraph FAC["facility"]
+        BASE["base: FacilitySetup<br/>(steerers, BPMs, orbit, RF, tune, families)"]
+        BESSY["bessyii (EPICS)"]
+        R1["maxiv_r1 (Tango)"]
+    end
+
+    subgraph CTRL["control"]
+        EPICS["epics<br/>(p4p, PVA)"]
+        TANGO["tango<br/>(PyTango asyncio)"]
+        SIM["sim<br/>(in-process twin)"]
+    end
+
+    subgraph CORE["core"]
+        PROTO["control: ControlSystem<br/>read · update · settle"]
+        ENG["engine: Command- and<br/>MeasurementExecutionEngine"]
+        VIEWS["views: design ↔ device view"]
+        DEVV["device_values"]
+        MODELS["models: pydantic data models<br/>(every artefact saved as JSON)"]
+    end
+
+    subgraph LIB["dt4acc-lib"]
+        LIAISON["LiaisonManager"]
+        TRANS["TranslationService"]
+        REWR["CommandRewriter"]
+        PYAT["PyATAcceleratorSimulator"]
+    end
+
+    TWIN[("dt4acc twin<br/>EPICS / Tango IOC")]
+    MACHINE[("the machine")]
+
+    APPS --> FAC
+    APPS --> CORE
+    FAC --> CTRL
+    FAC --> LIB
+    CTRL --> CORE
+    CORE --> LIB
+    SIM --> PYAT
+    LMOD --> SIM
+    EPICS -.->|"CA / PVA"| TWIN
+    TANGO -.->|"Tango"| TWIN
+    EPICS -.->|"same PVs"| MACHINE
+    TWIN --> LIB
+```
+
+`apps`: what a physicist runs, written against commands and data models only;
+`facility`: per facility (managers, families, BPM / orbit addressing, units);
+`control`: per control system, each implementing the `ControlSystem` protocol;
+`core`: commands, engines, views, data models -- no control system and no
+facility code; dt4acc-lib: shared with the twin.
+
+Dependencies point downwards only. The twin runs on the same dt4acc-lib
+Liaison Manager, Translation Service and tables as the layer that drives it,
+so a command means the same on both sides; the in-process sim (`control.sim`)
+is that twin without a control system, for tests and for the LOCO model.
+
+## LOCO as data
+
+Every stage reads and writes data models (`core.models`, JSON); stages 2–4 and
+the inspection run offline from the saved files.
+
+```mermaid
+flowchart LR
+    CS[("control system<br/>twin or machine")]
+
+    subgraph S0["0 · qualify"]
+        Q["Qualification<br/>ActuatorCheck per actuator<br/>suggested stable / timeout"]
+    end
+    subgraph S1["1 · measure"]
+        BN["BpmNoise<br/>σ per BPM"]
+        MR["MeasurementRun<br/>event per step"]
+        OR["OrbitResponse"]
+        DI["Dispersion"]
+        LME["LocoMeasurement"]
+    end
+    subgraph S2["2 · model"]
+        PG["ParameterGroup[]<br/>supply · magnet · skew"]
+        LJ["LocoJacobian<br/>M(p), dM/dp"]
+    end
+    subgraph S3["3 · fit"]
+        PLAN["LocoFitPlan<br/>FitStage[] + FitOptions"]
+        LR["LocoResult<br/>p, gains, χ², stages"]
+    end
+    subgraph S3B["3b · inspect"]
+        LD["LocoDiagnostics<br/>residuals, outliers,<br/>errors, correlation"]
+        PNG["plots"]
+    end
+    subgraph S4["4 · correct"]
+        COR["Correction"]
+    end
+    CAMP["LocoCampaign<br/>states: nominal → errors → corrected"]
+
+    CS --> Q
+    CS --> BN
+    CS --> MR
+    MR --> OR
+    MR --> DI
+    OR --> LME
+    DI --> LME
+    BN --> LME
+    OR --> LJ
+    PG --> LJ
+    PLAN --> LR
+    LJ --> LR
+    OR --> LR
+    BN -->|"weights"| LR
+    LR --> LD
+    DI --> LD
+    LD --> PNG
+    LR --> COR
+    COR -->|"writes the supplies"| CS
+    LR --> CAMP
+    COR --> CAMP
+```
+
 ## The patterns, and where they live
 
 | pattern (paper) | here |
@@ -71,12 +215,27 @@ Command Rewriter; the measurement stores both.
 
 ## Applications
 
-* `apps.orm`: the orbit response plan (each steerer −Δ, +Δ, back) and its
-  matrix from the event documents;
-* `apps.loco`: LOCO (Safranek 1997, MML `loco.m`): linear 6D fixed-RF
-  response model from one `find_m66`, Levenberg–Marquardt with SVD on
-  parameter groups (power supplies via the Liaison Manager), BPM and steerer
-  gains; one χ² for the step and the acceptance test.
+Small apps, each producing its own data model, and bigger apps built on them:
+
+* `apps.response`: the generic actuator response (each actuator −Δ, +Δ,
+  back; central differences from the event documents); `steerer_response`
+  (→ `OrbitResponse`) and `rf_response` (→ `Dispersion`) are it with the
+  facility's steerers / RF and orbit;
+* `apps.bpm_noise`: the orbit read N times with nothing changed (→ `BpmNoise`,
+  σ per BPM and plane, stuck and noisy BPMs);
+* `apps.qualify`: the control system interface qualified before a long
+  measurement (→ `Qualification`: per actuator readback, response, settling,
+  restore; suggested settle parameters);
+* `apps.tune`: tune response to knobs and tune correction;
+* `apps.loco`: LOCO (Safranek 1997, MML `loco.m`): stage 1 measures with the
+  small apps; parameter groups (power supplies, magnets, skew supplies) via
+  the Liaison Manager; the model is the facility's lattice as an in-process
+  twin (linear 6D fixed-RF response from one `find_m66`); Levenberg–Marquardt
+  with SVD, BPM and steerer gains, one χ² for the step and the acceptance
+  test; fit plans in stages with options and bounds, a fixed or recomputed
+  Jacobian, BPM noise as weights; diagnostics and plots; the correction as a
+  separate stage (fitting never changes the machine). See
+  `apps/loco/README.md`.
 
 ## Facilities
 
